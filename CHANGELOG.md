@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The site's build tooling (`package.json`, `package-lock.json`) moved from
+  the repository root to `site/`. The root is the plugin folder, and Claude
+  Code installs the packages in a lockfile there when someone installs the
+  plugin, so every install pulled in cc-marketspec's dependencies. The
+  Cloudflare Pages build command is now
+  `npm ci --prefix site && site/node_modules/.bin/cc-marketspec && node site/build.mjs`.
+- `plugin.json` sets `icon`, `documentationUrl`, `supportUrl` and
+  `privacyPolicyUrl` for the Claude plugin directory listing.
+- The READMEs show bundled images with Markdown image syntax and open with a
+  table of what runs on your machine and what leaves it.
+
+### Fixed
+- The READMEs said the background `cortex-vec` reinstall needs no network.
+  pip builds the bundled copy in an isolated environment and fetches the
+  `setuptools` build backend from the package index when it is not cached.
+
 ## [2.5.0] - 2026-11-26
 
 ### Added

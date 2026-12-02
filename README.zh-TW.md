@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/images/logo.png" alt="Cortexes" width="200">
-</p>
+![Cortexes](docs/images/logo.png)
 
 <h1 align="center">Cortexes</h1>
 
@@ -23,7 +21,7 @@
 
 Cortexes 把你的工作記憶變成可搜尋的知識庫。每次 Claude Code session 結束時自動記錄，之後可以提煉、檢索。
 
-<p align="center"><img src="docs/images/lifecycle.svg" alt="Cortexes 的循環：session 開始時回想、工作時搜尋、結束時記錄，之後提煉並 broadcast 回 vault" width="860"></p>
+![Cortexes 的循環：session 開始時回想、工作時搜尋、結束時記錄，之後提煉並 broadcast 回 vault](docs/images/lifecycle.svg)
 
 - **自動記錄** — session 結束時產出完整報告（commits、發現、決策），存到 vault
 - **語意搜尋** — 用 OpenAI embedding + ChromaDB，中英文混合搜尋
@@ -31,6 +29,22 @@ Cortexes 把你的工作記憶變成可搜尋的知識庫。每次 Claude Code s
 - **Memory Injection** — 開 session 時偵測當前 repo，詢問是否載入相關記憶
 
 **設計哲學：** Vault 是 source of truth（純 markdown + git），vector store 是可重建的衍生索引。
+
+## 在你的電腦上執行什麼、哪些資料會離開
+
+Cortexes 不只是 skills 和 commands：每個 session 都有兩個 hook 和一個 hooks module
+在你的電腦上執行程式碼；`cortex-vec` CLI 在你提供 key 時會呼叫模型 API。
+
+| 時機 | 執行什麼 | 在本機讀寫什麼 | 哪些資料離開你的電腦 |
+|------|----------|----------------|----------------------|
+| Session 開始 | `hooks/scripts/session-start-inject.sh`（bash、`jq`、`git`） | 讀 `~/.cortex/config.json`、vault 中 `Notes/` 與 `Projects/` 的頂層名稱、待載入的 takeoff 交接；計算 vault 未推送的 commit 數；把選單寫到 `$CLAUDE_PLUGIN_ROOT/.deck/<session_id>.json` | repo 名稱、vault 路徑、主題名稱與交接摘要進入 session context，由 Anthropic 以你自己的帳號處理 |
+| Session 開始（僅新 session、僅 `pip` 安裝的 `cortex-vec`） | `hooks/scripts/cvec_sync.py`（python3） | 已安裝的 CLI 與 plugin 內附的版本不同時，在背景以 `pip install --no-deps --force-reinstall` 重裝內附的那份；狀態與 log 在 `~/.cortex/cvec-sync/` | pip 快取中沒有 `setuptools` build backend 時，可能從你設定的套件索引（預設 PyPI）下載 |
+| Session 進行中 | `hooks/deck.tsx`（hooks module） | 從 session context 或上述 deck 檔讀取選單，畫成選單列 | 無 |
+| Session 結束 | `hooks/scripts/session-end-record.sh` 與 `filter-transcript.py`（bash、python3） | 讀取 session transcript、過濾、替換形似憑證的字串，寫入 vault 的 `Raw/`，移除同一段對話較早的快照，並 commit 到 vault 的本機 git repo | 超過 12 KB 的文字區塊（每個 session 最多 5 個）經由你自己的 `claude` CLI 送到 Anthropic 分類（`CORTEX_NO_CLASSIFIER=1` 可關閉）；只有開啟 `git.auto_push`（預設關閉）時才會 `git push` 到你的 remote |
+| 建索引或搜尋時 | `cortex-vec` CLI | `~/.cortex/` 下的索引 | 只有設定 `OPENAI_API_KEY`（或 `models.*.api_key_env` 指定的變數）時，vault 頁面內容才會送到 OpenAI 或你在 [`models`](#models) 設定的 endpoint |
+
+記錄是自動的；設定 `CORTEX_SKIP_RECORD=1` 可略過某個 session。Cortexes 作者收不到任何
+資料：沒有伺服器、沒有帳號、沒有 telemetry。完整的資料流見 [`PRIVACY.zh-TW.md`](PRIVACY.zh-TW.md)。
 
 ## Quick Start
 
@@ -68,7 +82,8 @@ uv tool install "git+https://github.com/XBlueSky/cortexes.git@plugin#subdirector
 ```
 
 用 `pip` 安裝的 CLI 也會自動跟上：已安裝的 `cortex-vec` 與 plugin 附帶的版本
-不同時，下一個 session 會在背景重裝 plugin 附帶的那份（不需網路），並在選單
+不同時，下一個 session 會在背景重裝 plugin 附帶的那份（來源是 plugin 本身；pip
+快取中沒有 `setuptools` build backend 時仍可能從套件索引下載），並在選單
 最上方顯示（「正在更新」，完成後顯示一次「已更新」）。重裝失敗時，每個 session
 都會提示 log 路徑與手動指令，直到修好為止。`uv tool` 安裝在 session 的 `python3`
 之外，editable 安裝（`pip install -e`）由你自己管理，這兩種都不會被同步。檢查需要
@@ -187,7 +202,7 @@ command 寫客製 filter，讓 Raw 存下來的是真正有訊號的內容。
 
 ## Architecture
 
-<p align="center"><img src="docs/images/architecture.svg" alt="Cortexes 架構：plugin、vault、衍生索引，以及兩個選用的模型 API" width="860"></p>
+![Cortexes 架構：plugin、vault、衍生索引，以及兩個選用的模型 API](docs/images/architecture.svg)
 
 ```
 cortex repo
@@ -231,7 +246,7 @@ log.md                         ← evolve/distill 的時序歷程
 
 ### Retrieval Strategy
 
-<p align="center"><img src="docs/images/retrieval.svg" alt="cortex-vec 的 hybrid 檢索：BM25、向量與 graph 三條流以 RRF 融合，可選 rerank" width="860"></p>
+![cortex-vec 的 hybrid 檢索：BM25、向量與 graph 三條流以 RRF 融合，可選 rerank](docs/images/retrieval.svg)
 
 **Hybrid 檢索**（0.4.0+）— BM25 + vector 雙流，以 Reciprocal Rank Fusion（RRF, k=60）融合，預設權重 w_bm25=0.4 / w_vec=0.6：
 

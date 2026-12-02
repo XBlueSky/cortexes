@@ -17,8 +17,6 @@ on:
       - 'skills/**'
       - 'commands/**'
       - 'hooks/**'
-      - 'package.json'
-      - 'package-lock.json'
       - 'CHANGELOG.md'
       - '.github/workflows/site.yml'
   pull_request:
@@ -29,8 +27,6 @@ on:
       - 'skills/**'
       - 'commands/**'
       - 'hooks/**'
-      - 'package.json'
-      - 'package-lock.json'
       - 'CHANGELOG.md'
       - '.github/workflows/site.yml'
   workflow_dispatch: # 允許手動觸發（Actions 分頁 → Run workflow）
@@ -49,15 +45,19 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: site/package-lock.json
 
+      # 建置工具的 package.json / lockfile 放在 site/，不放 repo root：repo root
+      # 就是 plugin 資料夾，Claude Code 安裝 plugin 時會裝 root lockfile 裡的套件。
+      # cc-marketspec 以 cwd 為 marketplace root，所以從 repo root 呼叫。
       - name: Install build tooling
-        run: npm ci
+        run: npm ci --prefix site
 
       - name: Validate marketplace data
-        run: npx --no-install cc-marketspec --check
+        run: site/node_modules/.bin/cc-marketspec --check
 
       - name: Generate marketplace manifest
-        run: npx --no-install cc-marketspec
+        run: site/node_modules/.bin/cc-marketspec
 
       - name: Unit tests
         run: node --test site/tests/*.test.mjs

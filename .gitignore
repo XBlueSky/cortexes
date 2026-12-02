@@ -13,7 +13,7 @@ __pycache__/
 *.egg-info/
 cortex-vec/build/
 
-# Node dependencies for cc-marketspec build tooling
+# Node dependencies for cc-marketspec build tooling (installed under site/)
 node_modules/
 
 # Working design / plan / spec docs — process artifacts, keep local only
