@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/images/logo.png" alt="Cortexes" width="200">
-</p>
+![Cortexes](docs/images/logo.png)
 
 <h1 align="center">Cortexes</h1>
 
@@ -25,7 +23,7 @@ Cortexes turns your working memory into a searchable knowledge base. Every
 Claude Code session gets automatically recorded when it ends, then can be
 distilled and retrieved later.
 
-<p align="center"><img src="docs/images/lifecycle.svg" alt="The Cortexes loop: recall at session start, search while working, record at the end, then distill and broadcast into the vault" width="860"></p>
+![The Cortexes loop: recall at session start, search while working, record at the end, then distill and broadcast into the vault](docs/images/lifecycle.svg)
 
 - **Automatic capture** — a full report (commits, findings, decisions) is
   generated when a session ends and saved to the vault
@@ -38,6 +36,24 @@ distilled and retrieved later.
 
 **Design philosophy:** the vault is the source of truth (plain markdown +
 git); the vector store is just a rebuildable derived index.
+
+## What Runs on Your Machine and What Leaves It
+
+Cortexes is more than skills and commands: two hooks and a hooks module run
+code on your machine in every session, and the `cortex-vec` CLI calls a model
+API when you give it a key.
+
+| When | What runs | What it reads and writes locally | What leaves your machine |
+|------|-----------|----------------------------------|--------------------------|
+| Session start | `hooks/scripts/session-start-inject.sh` (bash, `jq`, `git`) | Reads `~/.cortex/config.json`, the top-level names under the vault's `Notes/` and `Projects/`, and pending takeoff batons; counts unpushed vault commits; writes the menu to `$CLAUDE_PLUGIN_ROOT/.deck/<session_id>.json` | The repo name, vault path, topic names and baton summaries enter the session context, which Anthropic processes under your own account |
+| Session start (new sessions only, `pip`-installed `cortex-vec` only) | `hooks/scripts/cvec_sync.py` (python3) | When the installed CLI differs from the copy inside the plugin, reinstalls that copy in the background with `pip install --no-deps --force-reinstall`; state and log in `~/.cortex/cvec-sync/` | pip may download the `setuptools` build backend from your configured package index (PyPI by default) when it is not cached |
+| During the session | `hooks/deck.tsx` (hooks module) | Reads the menu from the session context or the deck file above and draws it as a band | Nothing |
+| Session end | `hooks/scripts/session-end-record.sh` and `filter-transcript.py` (bash, python3) | Reads the session transcript, filters it, replaces credential-shaped strings, writes it to `Raw/` in the vault, removes earlier snapshots of the same conversation, and commits to the vault's local git repo | Text blocks over 12 KB (at most 5 per session) go to Anthropic through your own `claude` CLI to be classified (`CORTEX_NO_CLASSIFIER=1` turns this off); a `git push` to your remote only when `git.auto_push` is on (off by default) |
+| When you index or search | `cortex-vec` CLI | Indexes under `~/.cortex/` | Vault page content to OpenAI, or the endpoint you set in [`models`](#models), only when `OPENAI_API_KEY` (or the variable `models.*.api_key_env` names) is set |
+
+Recording is automatic; `CORTEX_SKIP_RECORD=1` skips a session. Nothing goes
+to the Cortexes authors: there is no server, no account and no telemetry.
+[`PRIVACY.md`](PRIVACY.md) documents every flow in full.
 
 ## Quick Start
 
@@ -77,7 +93,9 @@ uv tool install "git+https://github.com/XBlueSky/cortexes.git@plugin#subdirector
 
 A `pip` install is also kept in step automatically. When the installed
 `cortex-vec` differs from the copy the plugin ships, the next session
-reinstalls that copy in the background (no network) and says so at the top
+reinstalls that copy in the background (from the plugin's own source; pip
+may still fetch the `setuptools` build backend from your package index when
+it is not cached) and says so at the top
 of the menu ("updating", then "updated" once). If the reinstall fails, every
 session warns with the log path and the command to run until it is fixed.
 A `uv tool` install lives outside the session's `python3` and an editable
@@ -208,7 +226,7 @@ what lands in Raw/ actually carries signal.
 
 ## Architecture
 
-<p align="center"><img src="docs/images/architecture.svg" alt="Cortexes architecture: the plugin, the vault, the derived index, and the two optional model APIs" width="860"></p>
+![Cortexes architecture: the plugin, the vault, the derived index, and the two optional model APIs](docs/images/architecture.svg)
 
 ```
 cortex repo
@@ -254,7 +272,7 @@ Periodically:
 
 ### Retrieval Strategy
 
-<p align="center"><img src="docs/images/retrieval.svg" alt="Hybrid retrieval in cortex-vec: BM25, vector and graph streams fused by RRF, with optional rerank" width="860"></p>
+![Hybrid retrieval in cortex-vec: BM25, vector and graph streams fused by RRF, with optional rerank](docs/images/retrieval.svg)
 
 **Hybrid retrieval** (0.4.0+) — BM25 + vector dual streams, fused with
 Reciprocal Rank Fusion (RRF, k=60), default weights w_bm25=0.4 / w_vec=0.6:

@@ -6,14 +6,22 @@ metadata and the authored `.cc-marketspec/` presentation overlays.
 
 ## Build
 
+Run from the repository root:
+
 ```bash
-npm ci
-npx --no-install cc-marketspec
+npm ci --prefix site
+site/node_modules/.bin/cc-marketspec
 node site/build.mjs
 ```
 
 Output goes to `site/dist/` (gitignored). The site renderer itself uses only
 Node built-ins; cc-marketspec is a build-time dev dependency.
+
+Its `package.json` and lockfile live here in `site/`, not at the repository
+root: the root is the plugin folder, and Claude Code installs the packages in
+a lockfile there when someone installs the plugin. cc-marketspec takes the
+current directory as the marketplace root, so it still runs from the
+repository root.
 
 ## Tests
 
@@ -35,7 +43,7 @@ One-time setup (in the Cloudflare dashboard):
 2. Build settings:
    - **Production branch**: `plugin`
    - **Framework preset**: None
-   - **Build command**: `npm ci && npx --no-install cc-marketspec && node site/build.mjs`
+   - **Build command**: `npm ci --prefix site && site/node_modules/.bin/cc-marketspec && node site/build.mjs`
    - **Build output directory**: `site/dist`
    - **Root directory**: leave blank
 3. Save and Deploy.

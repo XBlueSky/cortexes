@@ -11,6 +11,10 @@
   "homepage": "https://cortexes.pages.dev",
   "repository": "https://github.com/XBlueSky/cortexes",
   "license": "Apache-2.0",
+  "icon": "./docs/images/logo.png",
+  "documentationUrl": "https://cortexes.pages.dev/docs/",
+  "supportUrl": "https://github.com/XBlueSky/cortexes/issues",
+  "privacyPolicyUrl": "https://github.com/XBlueSky/cortexes/blob/plugin/PRIVACY.md",
   "types": "./types/index.d.ts",
   "keywords": [
     "memory",
