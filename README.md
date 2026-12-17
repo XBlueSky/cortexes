@@ -648,6 +648,16 @@ out; these are the defaults:
 - **`api_key_env`** — the *name* of the environment variable that holds the
   key: uppercase letters, digits and underscores. The key itself never goes
   into `config.json`.
+- **`max_input_tokens`** (`embedding` only, a positive integer) — the longest
+  text, in estimated tokens, sent to the embedding model. A longer page is
+  cut to it before it is embedded; the stored text and the BM25 index still
+  cover the whole page. The default, 7000, leaves a margin under
+  `text-embedding-3-small`'s 8191. Set it lower for a model with a smaller
+  input, e.g. `480` for a 512-token model, or higher for one with a larger
+  input, e.g. `30000` for a 32k model, which would otherwise embed only the
+  start of long pages. A run that cuts a page says so once on stderr. The estimate counts a CJK
+  character as 1.5 tokens and other text as a third of a token per
+  character, with no tokenizer, so keep a margin below the model's real limit.
 - **`retrieval.rerank_model`** belongs to the `llm` rerank type. With
   `models.rerank.type` set to `endpoint` it is a setup error (exit code 3);
   the endpoint's model goes in `models.rerank.model`.

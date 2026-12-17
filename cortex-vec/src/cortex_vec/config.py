@@ -12,6 +12,10 @@ CORTEX_CONFIG = Path.home() / ".cortex" / "config.json"
 VECTORSTORE_DIR = Path.home() / ".cortex" / "vectorstore"
 COLLECTION_NAME = "cortex"
 EMBEDDING_MODEL = "text-embedding-3-small"
+# Embedding input cap, in estimated tokens, when models.embedding sets no
+# max_input_tokens: text-embedding-3-small takes 8191, less a margin for the
+# estimate (store._estimate_tokens has no tokenizer).
+EMBED_TOKEN_LIMIT = 7000
 SUMMARY_MODEL = "gpt-5.4-mini"
 BM25_DIR = Path.home() / ".cortex" / "bm25"
 SUMMARY_CACHE = Path.home() / ".cortex" / "summary-cache.json"
@@ -19,17 +23,20 @@ SUMMARY_CACHE = Path.home() / ".cortex" / "summary-cache.json"
 # The `models` block: one entry per role, each merged over these defaults.
 _MODELS_DEFAULTS = {
     "embedding": {"type": "openai", "model": EMBEDDING_MODEL, "base_url": None,
-                  "api_key_env": "OPENAI_API_KEY"},
+                  "api_key_env": "OPENAI_API_KEY", "max_input_tokens": None},
     "chat": {"type": "openai", "model": SUMMARY_MODEL, "base_url": None,
              "api_key_env": "OPENAI_API_KEY", "api_version": None},
     "rerank": {"type": "llm", "model": None, "base_url": None, "api_key_env": "OPENAI_API_KEY"},
 }
 
+# Fields that take a positive integer; every other field takes a string.
+_INT_FIELDS = {"max_input_tokens"}
+
 # role -> type -> (fields that type accepts, fields it requires)
 _MODEL_TYPES = {
     "embedding": {
-        "openai": (("model", "base_url", "api_key_env"), ()),
-        "http": (("model", "base_url", "api_key_env"), ()),
+        "openai": (("model", "base_url", "api_key_env", "max_input_tokens"), ()),
+        "http": (("model", "base_url", "api_key_env", "max_input_tokens"), ()),
     },
     "chat": {
         "openai": (("model", "base_url", "api_key_env"), ()),
@@ -169,7 +176,13 @@ def _merge_role(role, user):
             raise _bad_models(f"{path}.{field}", "unknown field",
                               "valid fields: " + ", ".join(defaults))
     for field, value in user.items():
-        if value is not None and not (isinstance(value, str) and value):
+        if value is None:
+            continue
+        if field in _INT_FIELDS:
+            # bool is an int subclass: `true` must not read as a 1-token limit.
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise _bad_models(f"{path}.{field}", "must be a positive integer")
+        elif not (isinstance(value, str) and value):
             raise _bad_models(f"{path}.{field}", "must be a non-empty string")
     # Later messages print this name ("<name> not set"), so it has to look
     # like one: a pasted key must stop here, where its value is not shown.

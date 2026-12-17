@@ -14,6 +14,7 @@ except ModuleNotFoundError:
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -151,6 +152,48 @@ def _embed_text(title, body, doc_type, category, repos, tags, date):
     return f"{title}\n[{' | '.join(fields)}]\n\n{body}".strip()
 
 
+_CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]")
+
+
+def _estimate_tokens(text):
+    """Conservative token estimate without a tokenizer: CJK ~1.5/char, else ~1/3 char."""
+    cjk = len(_CJK_RE.findall(text))
+    return int(cjk * 1.5 + (len(text) - cjk) / 3)
+
+
+def _fit(text, limit):
+    """Truncate `text` until its estimate fits `limit` (the embedding call fails past it)."""
+    if _estimate_tokens(text) <= limit:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _estimate_tokens(text[:mid]) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo]
+
+
+_truncation_noted = False   # one note per process, like the summary warning
+
+
+def _note_truncation(rel_path, limit):
+    """Say once per run that a page's vector covers only its start.
+
+    A model with a larger input than the default limit would otherwise lose
+    the rest of long pages without a word.
+    """
+    global _truncation_noted
+    if _truncation_noted:
+        return
+    _truncation_noted = True
+    print(f"cortex-vec: note: {rel_path} is longer than the embedding input limit "
+          f"({limit} estimated tokens), so its vector covers the start of the page; "
+          "raise models.embedding.max_input_tokens if your model takes more "
+          "(further cut pages not shown)", file=sys.stderr)
+
+
 def _index_page(col, cache, rel_path, source_path, fm, body, date):
     """Write one page's body + summary vectors (one pair per repo); return count."""
     doc_type, category = classify_path(rel_path)
@@ -161,10 +204,19 @@ def _index_page(col, cache, rel_path, source_path, fm, body, date):
 
     repos = _resolve_repos(doc_type, category, repos_str)
     embed_content = f"{title}\n\n{body}".strip()
-    embedding = None
+    text = embed_content
     if get_retrieval_config()["embed_context"]:
         text = _embed_text(title, body, doc_type, category, repos, tags, date)
-        embedding = providers.embedding_function()([text])[0]
+    # Embed explicitly when the input differs from the stored text: a context
+    # prefix, or a body past the embedding model's input limit (the embedding
+    # call would fail on it). The stored text and BM25 keep the whole page.
+    limit = providers.embedding_token_limit()
+    fitted = _fit(text, limit)
+    if len(fitted) < len(text):
+        _note_truncation(rel_path, limit)
+    embedding = None
+    if fitted != embed_content:
+        embedding = providers.embedding_function()([fitted])[0]
 
     summary_text = _cached_summary(cache, title, tags, body)
 

@@ -57,6 +57,55 @@ def test_embed_context_embeds_context_but_stores_plain_text(monkeypatch, tmp_pat
     assert summary["metadatas"][0]["entry_type"] == "summary"
 
 
+def _index_long(monkeypatch, tmp_path, cfg, body):
+    monkeypatch.setattr(config, "load_config", lambda: cfg)
+    monkeypatch.setattr(store, "_generate_summary", lambda t, tags, b: "S")
+    emb = _Embed()
+    monkeypatch.setattr(providers, "embedding_function", lambda: emb)
+    col = _Col()
+    store._index_page(col, {}, "Notes/X/long.md", tmp_path / "Notes/X/long.md",
+                      {"title": "Long"}, body, "")
+    return col, emb
+
+
+def test_overlong_body_is_embedded_truncated(monkeypatch, tmp_path):
+    body = "字" * 6000  # ~9000 estimated tokens, past the default input limit
+    col, emb = _index_long(monkeypatch, tmp_path, {"retrieval": {}}, body)
+    stored = col.calls[0]
+    assert stored["documents"] == [f"Long\n\n{body}"]
+    assert stored["embeddings"] == [[0.1, 0.2]]
+    assert store._estimate_tokens(emb.texts[0]) <= config.EMBED_TOKEN_LIMIT
+
+
+def test_a_body_within_the_limit_is_left_to_chroma(monkeypatch, tmp_path):
+    col, emb = _index_long(monkeypatch, tmp_path, {"retrieval": {}}, "short body")
+    assert "embeddings" not in col.calls[0]
+    assert emb.texts == []
+
+
+def test_models_embedding_max_input_tokens_sets_the_limit(monkeypatch, tmp_path):
+    # A 512-token model: a page the default limit lets through must be cut.
+    body = "word " * 1000   # ~1700 estimated tokens
+    cfg = {"retrieval": {}, "models": {"embedding": {"max_input_tokens": 512}}}
+    col, emb = _index_long(monkeypatch, tmp_path, cfg, body)
+    assert col.calls[0]["documents"] == [f"Long\n\n{body}".strip()]
+    assert 0 < store._estimate_tokens(emb.texts[0]) <= 512
+
+
+def test_a_cut_page_is_reported_once_per_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(store, "_truncation_noted", False)
+    body = "字" * 6000
+    _index_long(monkeypatch, tmp_path, {"retrieval": {}}, body)
+    _index_long(monkeypatch, tmp_path, {"retrieval": {}}, body)
+    err = capsys.readouterr().err
+    assert err.count("max_input_tokens") == 1
+    assert "Notes/X/long.md" in err and "7000" in err
+
+
+def test_fit_keeps_short_text():
+    assert store._fit("short text", 7000) == "short text"
+
+
 def test_embed_text_note_keeps_category():
     text = store._embed_text("T", "b", "note", "Nginx", [""], "", "")
     assert text == "T\n[note | Nginx]\n\nb"

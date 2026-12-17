@@ -505,6 +505,7 @@ JWT、session cookie、curl 與 Authorization 標頭的帳密、URL 內的密碼
 
 - **`base_url`** — 省略時沿用 OpenAI SDK 的預設，包含 `OPENAI_BASE_URL` 環境變數。`http` 類型的 embedding 與 `endpoint` 類型的 rerank 自己呼叫 endpoint，所以一定要有 URL：先用區塊裡的 `base_url`，沒寫就用 `OPENAI_BASE_URL`，而且必須是帶主機名稱的 `http://` 或 `https://` URL。兩者都沒有、或值不是這樣的 URL，就是設定錯誤：每個讀 `models` 的指令都會以 exit code 3 結束，`search`、`status`、`delete` 也一樣，不會退回 BM25（`endpoint` 類型的 rerank 即使沒開 rerank 也是如此）。所以區塊沒寫 `base_url` 時，每個指令的環境裡都要有 `OPENAI_BASE_URL`。區塊裡有寫 `base_url` 時以它為準，所以想用 `OPENAI_BASE_URL=… cortex-vec …` 讓單一指令改走另一台 gateway，就不要把它寫進區塊。
 - **`api_key_env`** — 填的是存放金鑰的環境變數**名稱**，只能用大寫字母、數字與底線。金鑰本身不會寫進 `config.json`。
+- **`max_input_tokens`**（只用於 `embedding`，正整數）— 送給 embedding 模型的文字上限，以估計的 token 數計。較長的頁面會先截到這個長度再產生 embedding；儲存的文字與 BM25 索引仍涵蓋整頁。預設 7000，比 `text-embedding-3-small` 的 8191 留了餘裕。輸入較短的模型要調低，例如 512 token 的模型設 `480`；輸入較長的模型可以調高，例如 32k 的模型設 `30000`，否則長頁面只有開頭會被 embed。截斷頁面時，每次執行會在 stderr 提示一次。估計方式不用 tokenizer：CJK 字元每字算 1.5 token，其他文字每字算三分之一 token，所以請比模型的實際上限留一點餘裕。
 - **`retrieval.rerank_model`** 只屬於 `llm` 類型的 rerank。`models.rerank.type` 是 `endpoint` 時寫了它就是設定錯誤（exit code 3）；endpoint 的模型寫在 `models.rerank.model`。
 - **Chat 參數** — 每一次 chat 呼叫（摘要、`eval propose`、LLM rerank）都會帶 `max_completion_tokens` 與 `reasoning_effort: "none"`，這是配合預設的 `gpt-5.4-mini` 設的，目前不能調整。模型或 endpoint 若不接受其中任何一個，每次 chat 呼叫都會失敗：摘要退回「標題 + tags」並在 stderr 印出警告，rerank 則維持原本的順序。
 - **寫錯會立刻停下** — `models` 區塊有誤時（未知的接點、類型或欄位，或缺少必填欄位），`search`、`upsert`、`rebuild`、`status`、`delete` 與 `eval` 會以 exit code 3 結束並點名是哪個欄位。`rebuild --bm25-only` 不讀 `models`。
