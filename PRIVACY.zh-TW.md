@@ -158,15 +158,18 @@ vault 裡。請把它放到別的地方。
 
 **Embeddings**（`text-embedding-3-small`）——當你執行 `cortex-vec
 rebuild` 或 `upsert`、或進行向量搜尋時，被索引的 vault 頁面文字或你的
-查詢字串會送往 OpenAI。
+查詢字串會送往 OpenAI。開啟 `retrieval.embed_context` 時，每頁的類型、
+repo、標籤與月份也會隨文字一起送出。
 
 **摘要**——當某個頁面沒有摘要時，該頁的標題、標籤，以及**內文的前 3000
-個字元**會送往 OpenAI 以產生一行摘要。
+個字元**會送往 OpenAI 以產生一行摘要。摘要快取在
+`~/.cortex/summary-cache.json`，標題、標籤與內文都沒變的頁面不會再送一次。
 
 **重排序（Rerank）**——預設關閉。啟用時（`--rerank`，或設定檔的
 `retrieval.rerank`），你的查詢字串加上前約 15 筆結果的標題與摘要會送往
 OpenAI 進行重新排序。`models.rerank.type` 設成 `endpoint` 時，同樣的查詢、
-標題與摘要改送到你設定的 rerank endpoint。
+標題與摘要改送到你設定的 rerank endpoint。同時開啟 `retrieval.recency`
+時，預設的 `llm` 類型還會收到每筆結果的日期。
 
 請注意，`Raw/` 的 session 記錄**預設不會被索引**——向量與 BM25 索引只
 涵蓋 `Notes/` 與 `Projects/`。Raw 內容只有在你把它提煉成筆記之後，才
@@ -181,7 +184,8 @@ OpenAI 進行重新排序。`models.rerank.type` 設成 `endpoint` 時，同樣�
 | `<vault>/` | 你的筆記、專案，以及 `Raw/` session 記錄（Markdown + git） |
 | `~/.cortex/config.json` | Vault 路徑、作者姓名與 email、git 旗標 |
 | `~/.cortex/vectorstore/` | ChromaDB 向量索引 |
-| `~/.cortex/bm25/` | BM25 詞彙索引 |
+| `~/.cortex/bm25/` | BM25 詞彙索引，含每頁的建立與最後更新日期（取自 frontmatter 與 vault 本機的 git log） |
+| `~/.cortex/summary-cache.json` | 產生過的頁面摘要，以 chat 模型與被摘要文字的雜湊為 key |
 | `${XDG_CACHE_HOME:-~/.cache}/cortex/distill-plans/` | 提煉流程的工作狀態 |
 | `~/.cortex/push-failures.log` | 只在啟用 `auto_push` 且 push 被拒時寫入：時間戳、repo 名稱、vault 路徑，以及遠端回傳的錯誤訊息 |
 | `$CLAUDE_PLUGIN_ROOT/.deck/<session_id>.json` | 給 band 用的 SessionStart 選單資料：repo 名稱、vault 路徑、尚未推送的提示（若有），以及每個待處理交接的 topic、摘要與來源路徑。session 結束時刪除；超過一天的殘檔會在下一次 session 開始時清掉 |

@@ -37,3 +37,14 @@ def test_hybrid_adapter_calls_fusion(monkeypatch):
     ranked = a.query("oom", k=5)
     assert ranked[0][0] == "Notes/Linux/oom.md"
     a.teardown()
+
+
+def test_hybrid_recency_adapter_forces_recency(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(adapters.fusion, "search",
+                        lambda q, n=5, recency=None, **kw:
+                        seen.update(recency=recency) or [{"id": "a.md", "score": 0.5}])
+    a = adapters.REGISTRY["hybrid-recency"]()
+    a.init([])
+    assert a.query("q", 5) == [("a.md", 0.5)]
+    assert seen["recency"] is True

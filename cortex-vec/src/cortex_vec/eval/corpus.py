@@ -21,16 +21,18 @@ def load_queries(path):
                     raise ValueError(f"line {lineno}: missing required field '{field}'")
             if not isinstance(row["gold"], list) or not row["gold"]:
                 raise ValueError(f"line {lineno}: 'gold' must be a non-empty list")
+            if not isinstance(row.get("stale", []), list):
+                raise ValueError(f"line {lineno}: 'stale' must be a list")
             queries.append(row)
     return queries
 
 
 def check_gold_paths(queries, existing_paths):
-    """Return {query_id: [missing_gold_paths]} for gold entries not in existing_paths."""
+    """Return {query_id: [missing_paths]} for gold/stale entries not in existing_paths."""
     existing = set(existing_paths)
     missing = {}
     for q in queries:
-        gone = [g for g in q["gold"] if g not in existing]
+        gone = [g for g in q["gold"] + q.get("stale", []) if g not in existing]
         if gone:
             missing[q["id"]] = gone
     return missing

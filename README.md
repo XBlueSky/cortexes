@@ -159,7 +159,7 @@ and indexes are untouched — there is no data migration.
    uv tool upgrade cortex-vec    # or: pip install -U cortex-vec
    ```
 
-   `cortex-vec` 0.13.0 is the version this plugin release ships against. 0.8.0
+   `cortex-vec` 0.14.0 is the version this plugin release ships against. 0.8.0
    is what carried the Weekly removal into the CLI — `--type weekly` is gone
    from `search --help` and `Weekly/` is no longer classified as a content
    type — 0.9.0 adds the cosine backfill and the retrieval-filter fixes
@@ -168,7 +168,8 @@ and indexes are untouched — there is no data migration.
    adds the `raw-map --find` paging the 2.3.0 distill skill uses, 0.12.0
    adds the [`models`](#models) block 2.4.0 documents, and 0.13.0 adds the
    `http` embedding type and the `models.rerank` endpoint type 2.5.0
-   documents. Older CLIs keep working, but a scoped search on one still
+   documents, and 0.14.0 adds the time-phrase parsing and `--since` /
+   `--until` the 2.6.0 query skill uses. Older CLIs keep working, but a scoped search on one still
    leaks out-of-scope pages and a keyword-only hit still reports `0.00`.
 6. **Nothing else changes.** `~/.cortex/config.json`, the vector/BM25 indexes
    and caches, and the `CORTEX_*` environment variables all keep their names
@@ -314,6 +315,27 @@ cortex-vec delete Notes/Nginx/old.md       # delete a document
 inside the vault also works and is indexed under its relative path, the same
 id `rebuild` gives the note. A path outside the vault is an error.
 
+### Time phrases in queries
+
+A query that names a time ("2026 年 8 月 nginx", "上個月 nginx", "上週",
+"3 天前", "last week") is read as a date window: the phrase is removed from
+the text the streams match, each stream contributes 20 pages instead of n,
+and pages alive in the window (created before its end, last touched on or
+after its start) rank first, in their usual order. It is a preference rather
+than a filter, so a wrong reading reorders results and never empties them;
+the [recency stream](#recency-stream) is skipped for such queries. Vague
+words such as 最近 or "recently" stay text, and tokens such as
+`CVE-2026-42945` are never read as dates. stderr reports
+`time window: <start>..<end>`.
+
+`--since YYYY-MM-DD` / `--until YYYY-MM-DD` give the window explicitly, and
+`--no-time` turns the parsing off. Page creation dates come from the BM25
+index; after upgrading, run `cortex-vec rebuild --bm25-only` once.
+
+> Measured on the author's vault: R@5 0.56 → 0.83 on six month-named
+> queries; no query in the other eval sets contains a time phrase, and their
+> rankings did not change.
+
 ### Hybrid Retrieval (0.4.0+)
 
 `cortex-vec search` now defaults to BM25 + vector RRF hybrid, balancing exact
@@ -381,12 +403,23 @@ cortex-vec eval run \
   --out docs/benchmarks/$(date +%Y-%m-%d)-cortex-vault-v1.md
 ```
 
-Supported adapters: `grep` / `vector` / `bm25` / `hybrid`.
+Supported adapters: `grep` / `vector` / `bm25` / `hybrid`, and
+`hybrid-recency` (hybrid with the [recency stream](#recency-stream) forced on).
 Metrics: P@5 / R@5 / MRR / hit.
+
+A query may also list `stale` pages, older pages its gold page supersedes:
+
+```json
+{"id": "c-001", "query": "nginx reload leaves a stale socket", "type": "currency", "gold": ["Projects/nginx/reload socket fix.md"], "stale": ["Projects/nginx/reload socket workaround.md"]}
+```
+
+For such queries the scorecard adds **Currency win**: the share where the
+best gold page outranks every stale one in the top k (a stale page outside
+the top k counts as beaten, a gold page outside it as a loss).
 
 ### Advanced Retrieval (off by default)
 
-The four enhancements below are all disabled by default and require explicit
+The enhancements below are all disabled by default and require explicit
 configuration to enable. **Always measure the P@5 / R@5 / MRR lift with
 `cortex-vec eval run`** before and after enabling any of them, before
 deciding what's worth defaulting to on and what should be reverted.
@@ -439,6 +472,49 @@ Controlled by config `retrieval.max_per_repo` (`0` = unlimited), caps how
 many results from the same repo can appear in the top-k, preventing one
 large repo from drowning out results from other sources.
 
+#### Recency stream
+
+Enabled via `cortex-vec search --recency` (or config `retrieval.recency:
+true`). Every page carries a date: the latest of its frontmatter `updated`,
+`created` and `date` and its last git commit (broadcast edits pages without
+bumping `updated`, so the commit is the only trace of those edits). `upsert`
+of a page with uncommitted changes uses today. The top n results of the other
+streams are ranked newest first and fused as one more RRF stream with weight
+`retrieval.w_recency` (default `0.5`).
+
+The stream only reorders the top n: which pages make the cut never changes,
+so a recent but weakly matching page cannot push a relevant older one out.
+Because RRF works on ranks, it settles cases where the other streams
+disagree, and cannot overturn vector and BM25 agreeing on the older page.
+Keep `w_recency` above `w_vec - w_bm25` (0.2) or it settles nothing. `score`
+stays the vector cosine, so the distill and broadcast thresholds are
+unaffected. With rerank on as well, the `llm` rerank type sees each
+candidate's date and is told to prefer the newer of two pages that cover the
+same topic and disagree; the `endpoint` type scores the text alone.
+
+Dates live in the BM25 index: run `cortex-vec rebuild --bm25-only` once after
+upgrading to fill them in (free, no embedding calls). Search output carries a
+`date` field per hit.
+
+> Measured on the author's vault: currency win 0.375 → 0.625 on 8
+> hand-labelled superseded-page queries and no change on the general set,
+> but a query naming a past month lost its answer from rank 1 to 3, and with
+> rerank on the gain disappeared into the reranker's noise. That is why it
+> stays off by default.
+
+#### Embedding context
+
+Config `retrieval.embed_context: true`. The body vector is embedded from the
+title, a context line (`[project | repo: nginx | tags: … | 2026-11]`) and
+then the body, so a query that names the repo, category or month lands
+nearer the page. The stored text is still title + body, so what search
+displays does not change. It applies to pages indexed after you turn it on;
+run `cortex-vec rebuild` for the rest.
+
+> Measured on the author's vault: no change on the general set, and worse on
+> synonym queries (R@5 0.40 → 0.10) and month-named queries (MRR 0.71 →
+> 0.60). Off by default; kept for vaults where it may measure differently.
+
 #### Full `retrieval` config example
 
 The advanced keys under `retrieval` in `~/.cortex/config.json` and their
@@ -454,7 +530,10 @@ defaults:
     "graph_top_k": 5,
     "rerank": false,
     "rerank_window": 15,
-    "max_per_repo": 0
+    "max_per_repo": 0,
+    "recency": false,
+    "w_recency": 0.5,
+    "embed_context": false
   }
 }
 ```
@@ -570,6 +649,16 @@ out; these are the defaults:
 - **`api_key_env`** — the *name* of the environment variable that holds the
   key: uppercase letters, digits and underscores. The key itself never goes
   into `config.json`.
+- **`max_input_tokens`** (`embedding` only, a positive integer) — the longest
+  text, in estimated tokens, sent to the embedding model. A longer page is
+  cut to it before it is embedded; the stored text and the BM25 index still
+  cover the whole page. The default, 7000, leaves a margin under
+  `text-embedding-3-small`'s 8191. Set it lower for a model with a smaller
+  input, e.g. `480` for a 512-token model, or higher for one with a larger
+  input, e.g. `30000` for a 32k model, which would otherwise embed only the
+  start of long pages. A run that cuts a page says so once on stderr. The estimate counts a CJK
+  character as 1.5 tokens and other text as a third of a token per
+  character, with no tokenizer, so keep a margin below the model's real limit.
 - **`retrieval.rerank_model`** belongs to the `llm` rerank type. With
   `models.rerank.type` set to `endpoint` it is a setup error (exit code 3);
   the endpoint's model goes in `models.rerank.model`.

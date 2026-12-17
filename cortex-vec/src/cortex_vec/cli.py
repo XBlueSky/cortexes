@@ -48,12 +48,18 @@ def _main():
     p_search.add_argument("--no-vector", action="store_true", help="Disable vector stream")
     p_search.add_argument("--rerank", action="store_true", help="Rerank the top results (models.rerank picks how)")
     p_search.add_argument("--graph", action="store_true", help="Enable wikilink graph-boost")
+    p_search.add_argument("--recency", action="store_true",
+                          help="Enable recency stream (newer pages rank higher among the hits)")
+    p_search.add_argument("--since", help="Prefer pages alive on/after YYYY-MM-DD")
+    p_search.add_argument("--until", help="Prefer pages alive on/before YYYY-MM-DD")
+    p_search.add_argument("--no-time", action="store_true", dest="no_time",
+                          help="Do not parse time phrases (2026 年 8 月, 上週) in the query")
 
     p_eval = sub.add_parser("eval", help="Run retrieval eval / propose queries")
     p_eval.add_argument("action", choices=["run", "propose"], help="run scorecard or propose queries")
     p_eval.add_argument("--queries", required=True, help="Path to queries.jsonl")
     p_eval.add_argument("--adapters", default="grep,vector,bm25,hybrid",
-                        help="Comma-separated adapters to run")
+                        help="Comma-separated adapters to run (also: hybrid-recency)")
     p_eval.add_argument("--k", type=int, default=5, help="Cutoff K")
     p_eval.add_argument("--out", help="Scorecard output path (markdown)")
 

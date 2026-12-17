@@ -112,6 +112,61 @@ def _graph_ranked(ranked, weights, rc, n, where=None):
         return [], {}
 
 
+def _page_dates(notes=None):
+    """{doc_id: 'YYYY-MM-DD'} from the BM25 records; {} (recency off) on failure."""
+    from . import bm25
+    try:
+        return bm25.BM25Index(BM25_DIR).load_dates()
+    except Exception as e:
+        _note(notes, f"recency stream skipped ({type(e).__name__}: {e})")
+        return {}
+
+
+def _recency_ranked(candidates, dates):
+    """Rank `candidates` (the fused top n), newest first.
+
+    Only the head the other streams already put in the top n is ranked, so
+    recency reorders the results without changing which pages make the cut:
+    the eval showed that ranking the whole candidate pool pulled recent tail
+    pages over relevant older ones. Undated pages are left out rather than
+    guessed. Rank-based like the graph stream, because RRF scores at k=60 are
+    too flat for a multiplicative boost.
+    """
+    dated = sorted(
+        (doc_id for doc_id in candidates if dates.get(doc_id)),
+        key=lambda doc_id: (dates[doc_id], doc_id),
+        reverse=True,
+    )
+    return [(doc_id, rank) for rank, doc_id in enumerate(dated)]
+
+
+def _page_spans(notes=None):
+    """{doc_id: (created, date)} from the BM25 records; {} on failure."""
+    from . import bm25
+    try:
+        return bm25.BM25Index(BM25_DIR).load_spans()
+    except Exception as e:
+        _note(notes, f"time window ignored ({type(e).__name__}: {e})")
+        return {}
+
+
+def _prefer_window(fused, spans, window):
+    """Stable partition: pages alive in [start, end) first, the rest after.
+
+    A page is in the window when it was created before the end and last
+    touched on or after the start. A preference, not a filter, so a wrong
+    parse reorders results instead of emptying them.
+    """
+    start, end = (d.isoformat() for d in window)
+
+    def alive(doc_id):
+        created, last = spans.get(doc_id, ("", ""))
+        return bool(created and last) and created < end and last >= start
+
+    inside = [item for item in fused if alive(item[0])]
+    return inside + [item for item in fused if not alive(item[0])]
+
+
 def _diversify(fused, display, max_per_repo):
     """Cap results per repo: keep best-`max_per_repo` per repo first, then append
     the rest in original order (nothing dropped, only reordered). 0 = no-op.
@@ -135,21 +190,35 @@ def _diversify(fused, display, max_per_repo):
 
 
 def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, rerank=None,
-           notes=None):
+           notes=None, recency=None, window=None, parse_time=True):
     """Hybrid search entry point. Returns up to n display dicts (best-first).
 
     Gracefully degrades: if a stream errors or is disabled, the other carries
     the query (RRF weight is redistributed in rrf_fuse). Pass a list as
     `notes` to receive one message per enabled stream that degraded.
-    """
-    rc = get_retrieval_config()
-    weights = {"vector": rc["w_vec"], "bm25": rc["w_bm25"], "graph": rc["w_graph"]}
 
+    `window` is a (start, end) date pair; without one, an explicit time phrase
+    in the query ("2026 年 8 月", "上週") supplies it and is stripped from the
+    text the streams see. Pages from the window rank first, and recency is
+    skipped: a query that names a time is not asking for the newest page.
+    """
+    if window is None and parse_time:
+        from . import timeexpr
+        query, window = timeexpr.parse(query)
+    if window is not None:
+        recency = False
+        _note(notes, f"time window: {window[0]}..{window[1]} (pages from it rank first)")
+    rc = get_retrieval_config()
+    weights = {"vector": rc["w_vec"], "bm25": rc["w_bm25"], "graph": rc["w_graph"],
+               "recency": rc["w_recency"]}
+
+    # A window reorders by date, so let it choose among more than n pages.
+    depth = max(n, 20) if window is not None else n
     streams = {}
     if use_vector:
-        streams["vector"] = _vector_stream(query, n, where, notes=notes)
+        streams["vector"] = _vector_stream(query, depth, where, notes=notes)
     if use_bm25:
-        streams["bm25"] = _bm25_stream(query, n, where,
+        streams["bm25"] = _bm25_stream(query, depth, where,
                                        synonym_weight=rc["synonym_weight"], notes=notes)
 
     ranked = {}
@@ -181,8 +250,23 @@ def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, r
                     if key not in d or not d.get(key):
                         d[key] = val
 
+    use_recency = rc["recency"] if recency is None else recency
+    if use_recency and ranked:
+        dates = _page_dates(notes)
+        head = [doc_id for doc_id, _ in rrf_fuse(ranked, weights, k=rc["rrf_k"])[:n]]
+        r_ranked = _recency_ranked(head, dates)
+        if r_ranked:
+            ranked["recency"] = r_ranked
+            for doc_id, _ in r_ranked:
+                d = display.setdefault(doc_id, {})
+                if not d.get("date"):
+                    d["date"] = dates[doc_id]
+
     fused = rrf_fuse(ranked, weights, k=rc["rrf_k"])
     fused = _diversify(fused, display, rc["max_per_repo"])
+    spans = _page_spans(notes) if window is not None else {}
+    if window is not None:
+        fused = _prefer_window(fused, spans, window)
 
     use_rerank = rc["rerank"] if rerank is None else rerank
     take = max(n, rc["rerank_window"]) if use_rerank else n
@@ -212,6 +296,11 @@ def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, r
         from . import rerank as rerank_mod
         out = rerank_mod.rerank(query, out,
                                 model=rc["rerank_model"] or providers.chat_model(),
-                                window=rc["rerank_window"], notes=notes)
+                                window=rc["rerank_window"], notes=notes,
+                                with_dates=bool(use_recency))
+        if window is not None:
+            order = [doc_id for doc_id, _ in _prefer_window(
+                [(o["id"], 0) for o in out], spans, window)]
+            out = sorted(out, key=lambda o: order.index(o["id"]))
 
     return out[:n]

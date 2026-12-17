@@ -21,7 +21,8 @@ def _cfg(monkeypatch, models, **extra):
 def test_defaults_when_models_is_absent():
     assert config.get_models_config() == {
         "embedding": {"type": "openai", "model": "text-embedding-3-small",
-                      "base_url": None, "api_key_env": "OPENAI_API_KEY"},
+                      "base_url": None, "api_key_env": "OPENAI_API_KEY",
+                      "max_input_tokens": None},
         "chat": {"type": "openai", "model": "gpt-5.4-mini", "base_url": None,
                  "api_key_env": "OPENAI_API_KEY", "api_version": None},
         "rerank": {"type": "llm", "model": None, "base_url": None, "api_key_env": "OPENAI_API_KEY"},
@@ -34,7 +35,7 @@ def test_each_role_merges_onto_its_own_defaults(monkeypatch):
     mc = config.get_models_config()
     assert mc["embedding"] == {"type": "openai", "model": "my-embedding-model",
                                "base_url": "https://llm.example.com/v1",
-                               "api_key_env": "OPENAI_API_KEY"}
+                               "api_key_env": "OPENAI_API_KEY", "max_input_tokens": None}
     assert mc["chat"]["model"] == "gpt-5.4-mini"
 
 
@@ -62,6 +63,12 @@ def test_a_null_block_or_role_means_unset_too(monkeypatch, models):
     ({"embedding": {"api_key_env": "sk-nope"}}, "models.embedding.api_key_env", "environment variable"),
     ({"chat": {"api_key_env": "sk-nope"}}, "models.chat.api_key_env", "environment variable"),
     ({"embedding": {"model": ""}}, "models.embedding.model", "non-empty string"),
+    ({"embedding": {"max_input_tokens": 0}}, "models.embedding.max_input_tokens", "positive integer"),
+    ({"embedding": {"max_input_tokens": "512"}}, "models.embedding.max_input_tokens", "positive integer"),
+    ({"embedding": {"max_input_tokens": True}}, "models.embedding.max_input_tokens", "positive integer"),
+    ({"embedding": {"max_input_tokens": 1.5}}, "models.embedding.max_input_tokens", "positive integer"),
+    ({"chat": {"model": 512}}, "models.chat.model", "non-empty string"),
+    ({"chat": {"max_input_tokens": 512}}, "models.chat.max_input_tokens", "unknown field"),
     ({"chat": "gpt-5.4-mini"}, "models.chat", "object"),
     ("openai", "models", "object"),
     ({"rerank": {"type": "cohere"}}, "models.rerank.type", "llm, endpoint"),
@@ -152,7 +159,7 @@ def test_http_is_a_valid_embedding_type(monkeypatch):
                                      "base_url": GATEWAY, "api_key_env": "MY_EMBED_KEY"}})
     assert config.get_models_config()["embedding"] == {
         "type": "http", "model": "my-embedding-model", "base_url": GATEWAY,
-        "api_key_env": "MY_EMBED_KEY"}
+        "api_key_env": "MY_EMBED_KEY", "max_input_tokens": None}
 
 
 def test_http_base_url_falls_back_to_OPENAI_BASE_URL_and_the_block_wins(monkeypatch):
@@ -278,3 +285,10 @@ def test_the_readme_defaults_block_is_a_valid_config(monkeypatch, readme):
     block = re.search(r"```json\n(.*?)\n```", section, re.S).group(1)
     monkeypatch.setattr(config, "load_config", lambda: json.loads(block))
     config.get_models_config()
+
+
+@pytest.mark.parametrize("kind", ["openai", "http"])
+def test_max_input_tokens_is_an_embedding_field_of_both_types(monkeypatch, kind):
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.com/v1")
+    _cfg(monkeypatch, {"embedding": {"type": kind, "max_input_tokens": 512}})
+    assert config.get_models_config()["embedding"]["max_input_tokens"] == 512

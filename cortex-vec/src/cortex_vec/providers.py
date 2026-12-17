@@ -67,6 +67,15 @@ def embedding_function():
     return chroma_ef.OpenAIEmbeddingFunction(**kwargs)
 
 
+def embedding_token_limit():
+    """Longest embedding input, in estimated tokens, for `models.embedding`.
+
+    Longer page text is cut to this before it is embedded; the stored text and
+    the BM25 index still cover the whole page.
+    """
+    return _role("embedding")["max_input_tokens"] or config.EMBED_TOKEN_LIMIT
+
+
 def embedding_signature():
     """What an index must have been built with to be searchable now.
 

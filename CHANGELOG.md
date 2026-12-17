@@ -7,7 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-17
+
+### Added
+- **`cortex-vec` 0.14.0 reads time phrases in search queries.** A query that names a
+  time ("2026 年 8 月 nginx", "上個月", "上週", "3 天前", "last week") is read as
+  a date window: the phrase is removed from the text the streams match, and
+  pages alive in the window rank first. It is a preference, not a filter.
+  `--since` / `--until` set a window explicitly and `--no-time` turns the
+  parsing off. Run `cortex-vec rebuild --bm25-only` once after upgrading to
+  index page creation dates.
+- **Opt-in recency stream and embedding context.** Every page carries a date
+  (the latest of its frontmatter `updated` / `created` / `date` and its last
+  git commit), stored in both indexes and printed per hit.
+  `retrieval.recency` (or `--recency`) fuses one more RRF stream that ranks
+  the top n by date, weight `retrieval.w_recency` (0.5); with rerank on, the
+  `llm` rerank type sees each candidate's date. `retrieval.embed_context`
+  embeds the body with its type, repo, tags and month. Both are off by
+  default. Run `cortex-vec rebuild --bm25-only` once to fill in dates.
+- `cortex-vec eval` queries may list `stale` pages, the scorecard adds a
+  Currency win metric, and a `hybrid-recency` adapter runs hybrid with the
+  recency stream on.
+- `models.embedding.max_input_tokens` caps the text sent to the embedding
+  model (see Fixed below).
+- **Broadcast triages each page first** — `restates`, `extends` or
+  `contradicts`, with one line of evidence the user can override. A Raw that
+  only restates a page is cited in the page's `sources:` frontmatter and the
+  body is left alone. When a contradiction is resolved in the Raw's favour,
+  the old claim stays inline as dated history instead of being deleted.
+
 ### Changed
+- Generated summaries are cached in `~/.cortex/summary-cache.json`, keyed on
+  the `models.chat` type and model and the summarised text, so
+  `cortex-vec rebuild` only pays for pages that changed.
 - The site's build tooling (`package.json`, `package-lock.json`) moved from
   the repository root to `site/`. The root is the plugin folder, and Claude
   Code installs the packages in a lockfile there when someone installs the
@@ -20,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table of what runs on your machine and what leaves it.
 
 ### Fixed
+- A page longer than the embedding model's input (8191 tokens for
+  `text-embedding-3-small`) no longer fails `cortex-vec rebuild` or `upsert`:
+  its embedding input is cut to an estimated 7000 tokens, or to
+  `models.embedding.max_input_tokens` when set (raise it for a model with a
+  larger input). The stored text and the BM25 index still cover the whole
+  page, and a run that cuts a page says so once on stderr.
 - The READMEs said the background `cortex-vec` reinstall needs no network.
   pip builds the bundled copy in an isolated environment and fetches the
   `setuptools` build backend from the package index when it is not cached.

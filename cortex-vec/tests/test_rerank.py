@@ -159,3 +159,30 @@ def test_a_zero_window_sends_nothing_to_the_endpoint(endpoint_cfg, embedding_end
     res, notes = _results(), []
     assert rerank.rerank("q", res, model="m", window=0, notes=notes) == res
     assert seen.requests == [] and notes == []
+
+
+class _RecordingClient(_FakeClient):
+    def __init__(self, content):
+        super().__init__(content)
+        self.kwargs = None
+
+    def create(self, **kwargs):
+        self.kwargs = kwargs
+        return _FakeResp(self._content)
+
+
+def test_rerank_shows_dates_only_when_asked(monkeypatch):
+    client = _RecordingClient('[{"index": 0, "score": 5}, {"index": 1, "score": 5}]')
+    monkeypatch.setattr(openai, "OpenAI", lambda: client)
+    res = [{"id": "a", "title": "A", "summary": "", "date": "2026-01-01"},
+           {"id": "b", "title": "B", "summary": "", "date": "2026-02-01"}]
+
+    rerank.rerank("q", res, model="m", window=15)
+    system, user = (m["content"] for m in client.kwargs["messages"])
+    assert "updated" not in user and "updated" not in system
+
+    out = rerank.rerank("q", res, model="m", window=15, with_dates=True)
+    system, user = (m["content"] for m in client.kwargs["messages"])
+    assert "0: A —  (updated 2026-01-01)" in user
+    assert "較新" in system
+    assert [r["id"] for r in out] == ["a", "b"]   # score tie keeps incoming order

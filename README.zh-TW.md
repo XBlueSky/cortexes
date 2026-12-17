@@ -140,14 +140,15 @@ uv tool install "git+https://github.com/XBlueSky/cortexes.git@plugin#subdirector
    uv tool upgrade cortex-vec    # 或：pip install -U cortex-vec
    ```
 
-   這個 plugin 版本對應的是 `cortex-vec` 0.13.0。Weekly 的移除要靠 0.8.0 才會
+   這個 plugin 版本對應的是 `cortex-vec` 0.14.0。Weekly 的移除要靠 0.8.0 才會
    到 CLI 端 —— `search --help` 不再列出 `--type weekly`，`Weekly/` 也不再被
    歸類成 content type —— 0.9.0 補上了 cosine backfill 與檢索過濾的修正，
    2.1.0 的去重與帶範圍搜尋都靠它；0.10.0 則讓 stderr 安靜下來並為 exit code
    分類，2.2.0 的 query skill 會讀這些訊號；
    0.11.0 加上 `raw-map --find` 的分頁，2.3.0 的 distill skill 會用到；
    0.12.0 加上 2.4.0 文件說明的 `models` 區塊；
-   0.13.0 加上 2.5.0 文件說明的 `http` embedding type 與 `models.rerank` 的 endpoint type。舊版 CLI 仍可運作，但帶範圍的搜尋還是會
+   0.13.0 加上 2.5.0 文件說明的 `http` embedding type 與 `models.rerank` 的 endpoint type；
+   0.14.0 加上 2.6.0 的 query skill 會用到的時間詞解析與 `--since` / `--until`。舊版 CLI 仍可運作，但帶範圍的搜尋還是會
    漏出範圍外的頁面，只靠關鍵字命中的結果也還是回報 `0.00`。
 6. **其他都沒變。** `~/.cortex/config.json`、vector/BM25 索引與快取、
    `CORTEX_*` 環境變數，名稱與路徑全部保留。不用重建、不用重新索引、
@@ -276,6 +277,14 @@ cortex-vec delete Notes/Nginx/old.md       # 刪除文件
 
 `upsert` 與 `delete` 吃的是相對於 vault 根目錄的路徑。vault 裡的絕對路徑也可以，會用相對路徑建索引，跟 `rebuild` 給這篇筆記的 id 相同。vault 外的路徑會報錯。
 
+### 查詢中的時間詞
+
+查詢裡指名時間的詞（「2026 年 8 月 nginx」、「上個月 nginx」、「上週」、「3 天前」、「last week」）會被讀成一個日期區間：這段詞會從各串流比對的文字中移除，每條串流改提供 20 頁而不是 n 頁，在區間內「存活」的頁面（在區間結束前建立、在區間開始當天或之後仍有更新）排在前面，彼此維持原本的順序。這是偏好而不是過濾，讀錯只會改變排序，不會讓結果變空；這類查詢會跳過 [recency 串流](#recency-串流)。「最近」、「recently」這類模糊的詞仍當成文字，`CVE-2026-42945` 這類 token 也不會被當成日期。stderr 會印出 `time window: <start>..<end>`。
+
+`--since YYYY-MM-DD` / `--until YYYY-MM-DD` 可以明確指定區間，`--no-time` 關閉解析。頁面的建立日期來自 BM25 索引；升級後跑一次 `cortex-vec rebuild --bm25-only`。
+
+> 在作者的 vault 上量測：六題指名月份的查詢 R@5 從 0.56 升到 0.83；其他 eval 查詢集沒有任何時間詞，排序也沒有變化。
+
 ### Hybrid 檢索（0.4.0+）
 
 `cortex-vec search` 現在預設走 BM25 + vector RRF hybrid，兼顧精確詞彙與語意相似度：
@@ -336,12 +345,20 @@ cortex-vec eval run \
   --out docs/benchmarks/$(date +%Y-%m-%d)-cortex-vault-v1.md
 ```
 
-支援的 adapter：`grep` / `vector` / `bm25` / `hybrid`。
+支援的 adapter：`grep` / `vector` / `bm25` / `hybrid`，以及 `hybrid-recency`（強制開啟 [recency 串流](#recency-串流) 的 hybrid）。
 評測指標：P@5 / R@5 / MRR / hit。
+
+查詢也可以列出 `stale` 頁面，也就是被 gold 頁面取代的舊頁面：
+
+```json
+{"id": "c-001", "query": "nginx reload 留下殘留 socket", "type": "currency", "gold": ["Projects/nginx/reload socket 修正.md"], "stale": ["Projects/nginx/reload socket 暫時解法.md"]}
+```
+
+這類查詢的評分表會多一欄 **Currency win**：在前 k 筆中，最佳 gold 頁面排在所有 stale 頁面之前的比例（stale 頁面不在前 k 筆算贏，gold 頁面不在前 k 筆算輸）。
 
 ### 進階檢索（預設關閉）
 
-以下四項增強功能預設全部關閉，需明確設定才會啟用。**開啟前後請務必用 `cortex-vec eval run` 量測 P@5 / R@5 / MRR 的 lift**，再決定哪些值得設為預設開啟、哪些應該回退。
+以下增強功能預設全部關閉，需明確設定才會啟用。**開啟前後請務必用 `cortex-vec eval run` 量測 P@5 / R@5 / MRR 的 lift**，再決定哪些值得設為預設開啟、哪些應該回退。
 
 #### Synonym 展開
 
@@ -367,6 +384,22 @@ cortex-vec eval run \
 
 由 config `retrieval.max_per_repo`（`0` = 不限）控制，限制同一 repo 在前 k 結果中最多出現幾筆，避免某個大型 repo 淹沒其他來源的結果。
 
+#### Recency 串流
+
+透過 `cortex-vec search --recency`（或 config `retrieval.recency: true`）啟用。每個頁面都帶一個日期：frontmatter 的 `updated`、`created`、`date` 與最後一次 git commit 中最新的那個（broadcast 修改頁面時不會更新 `updated`，commit 是這些修改唯一的痕跡）。`upsert` 一個有未提交修改的頁面時用今天的日期。其他串流的前 n 筆結果依日期由新到舊排序，當成另一條 RRF 串流融合，權重為 `retrieval.w_recency`（預設 `0.5`）。
+
+這條串流只重排前 n 筆：哪些頁面入選不會改變，所以一個較新但匹配度低的頁面擠不掉相關的舊頁面。RRF 看的是名次，所以它只在其他串流意見分歧時起作用，無法推翻 vector 與 BM25 一致偏好的舊頁面。`w_recency` 要大於 `w_vec - w_bm25`（0.2），否則不會改變任何排序。`score` 仍是向量 cosine，distill 與 broadcast 的門檻不受影響。同時開啟 rerank 時，`llm` 類型的 rerank 會看到每個候選的日期，並被告知兩個講同一主題且內容衝突的頁面優先選較新的；`endpoint` 類型只依文字打分。
+
+日期存在 BM25 索引裡：升級後跑一次 `cortex-vec rebuild --bm25-only` 補上日期（免費，不呼叫 embedding）。搜尋結果每筆都帶 `date` 欄位。
+
+> 在作者的 vault 上量測：8 題人工標註的「頁面已被取代」查詢，currency win 從 0.375 升到 0.625，一般查詢集沒有變化；但一題指名過去某個月份的查詢，答案從第 1 名掉到第 3 名，而同時開 rerank 時，提升被 reranker 的雜訊吃掉。所以預設關閉。
+
+#### Embedding context
+
+config `retrieval.embed_context: true`。body 向量改用「標題、一行脈絡（`[project | repo: nginx | tags: … | 2026-11]`）、內文」來產生，讓指名 repo、分類或月份的查詢更接近該頁面。儲存的文字仍是標題 + 內文，所以搜尋顯示的內容不變。只影響開啟後才索引的頁面；其餘頁面要跑 `cortex-vec rebuild`。
+
+> 在作者的 vault 上量測：一般查詢集沒有變化，同義詞查詢變差（R@5 0.40 → 0.10），指名月份的查詢也變差（MRR 0.71 → 0.60）。預設關閉，保留給量測結果可能不同的 vault。
+
 #### 完整 `retrieval` 設定範例
 
 以下為 `~/.cortex/config.json` 中 `retrieval` 區塊的進階鍵與其預設值：
@@ -381,7 +414,10 @@ cortex-vec eval run \
     "graph_top_k": 5,
     "rerank": false,
     "rerank_window": 15,
-    "max_per_repo": 0
+    "max_per_repo": 0,
+    "recency": false,
+    "w_recency": 0.5,
+    "embed_context": false
   }
 }
 ```
@@ -470,6 +506,7 @@ JWT、session cookie、curl 與 Authorization 標頭的帳密、URL 內的密碼
 
 - **`base_url`** — 省略時沿用 OpenAI SDK 的預設，包含 `OPENAI_BASE_URL` 環境變數。`http` 類型的 embedding 與 `endpoint` 類型的 rerank 自己呼叫 endpoint，所以一定要有 URL：先用區塊裡的 `base_url`，沒寫就用 `OPENAI_BASE_URL`，而且必須是帶主機名稱的 `http://` 或 `https://` URL。兩者都沒有、或值不是這樣的 URL，就是設定錯誤：每個讀 `models` 的指令都會以 exit code 3 結束，`search`、`status`、`delete` 也一樣，不會退回 BM25（`endpoint` 類型的 rerank 即使沒開 rerank 也是如此）。所以區塊沒寫 `base_url` 時，每個指令的環境裡都要有 `OPENAI_BASE_URL`。區塊裡有寫 `base_url` 時以它為準，所以想用 `OPENAI_BASE_URL=… cortex-vec …` 讓單一指令改走另一台 gateway，就不要把它寫進區塊。
 - **`api_key_env`** — 填的是存放金鑰的環境變數**名稱**，只能用大寫字母、數字與底線。金鑰本身不會寫進 `config.json`。
+- **`max_input_tokens`**（只用於 `embedding`，正整數）— 送給 embedding 模型的文字上限，以估計的 token 數計。較長的頁面會先截到這個長度再產生 embedding；儲存的文字與 BM25 索引仍涵蓋整頁。預設 7000，比 `text-embedding-3-small` 的 8191 留了餘裕。輸入較短的模型要調低，例如 512 token 的模型設 `480`；輸入較長的模型可以調高，例如 32k 的模型設 `30000`，否則長頁面只有開頭會被 embed。截斷頁面時，每次執行會在 stderr 提示一次。估計方式不用 tokenizer：CJK 字元每字算 1.5 token，其他文字每字算三分之一 token，所以請比模型的實際上限留一點餘裕。
 - **`retrieval.rerank_model`** 只屬於 `llm` 類型的 rerank。`models.rerank.type` 是 `endpoint` 時寫了它就是設定錯誤（exit code 3）；endpoint 的模型寫在 `models.rerank.model`。
 - **Chat 參數** — 每一次 chat 呼叫（摘要、`eval propose`、LLM rerank）都會帶 `max_completion_tokens` 與 `reasoning_effort: "none"`，這是配合預設的 `gpt-5.4-mini` 設的，目前不能調整。模型或 endpoint 若不接受其中任何一個，每次 chat 呼叫都會失敗：摘要退回「標題 + tags」並在 stderr 印出警告，rerank 則維持原本的順序。
 - **寫錯會立刻停下** — `models` 區塊有誤時（未知的接點、類型或欄位，或缺少必填欄位），`search`、`upsert`、`rebuild`、`status`、`delete` 與 `eval` 會以 exit code 3 結束並點名是哪個欄位。`rebuild --bm25-only` 不讀 `models`。

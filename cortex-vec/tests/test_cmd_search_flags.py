@@ -6,13 +6,25 @@ def test_cmd_search_threads_rerank_graph(monkeypatch):
     captured = {}
     monkeypatch.setattr(fusion, "search",
                         lambda query, n=5, where=None, use_bm25=True, use_vector=True,
-                               rerank=None, graph=None, notes=None:
-                        captured.update(rerank=rerank, graph=graph) or [])
+                               rerank=None, graph=None, notes=None, recency=None, **kw:
+                        captured.update(rerank=rerank, graph=graph, recency=recency) or [])
     args = SimpleNamespace(query="q", repo=None, type=None, category=None, n=5,
-                           no_bm25=False, no_vector=False, rerank=True, graph=True)
+                           no_bm25=False, no_vector=False, rerank=True, graph=True,
+                           recency=True)
     store.cmd_search(args)
     assert captured["rerank"] is True
     assert captured["graph"] is True
+    assert captured["recency"] is True
+
+
+def test_cmd_search_recency_unset_defers_to_config(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(fusion, "search",
+                        lambda query, recency=None, **kw: captured.update(recency=recency) or [])
+    args = SimpleNamespace(query="q", repo=None, type=None, category=None, n=5,
+                           no_bm25=False, no_vector=False, rerank=False, graph=False)
+    store.cmd_search(args)
+    assert captured["recency"] is None
 
 
 def test_build_where_no_args_returns_none():

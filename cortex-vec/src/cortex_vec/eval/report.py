@@ -18,15 +18,24 @@ def render(summary, meta):
         lines.append(f"- **Commit:** `{meta['commit']}`")
     lines.append("")
 
+    currency = any(s.get("currency") is not None for s in summary["by_adapter"].values())
     lines.append("## Per-adapter")
     lines.append("")
-    lines.append("| Adapter | P@K | R@K | MRR | Hit rate | p50 latency (ms) |")
-    lines.append("|---|---|---|---|---|---|")
+    head = "| Adapter | P@K | R@K | MRR | Hit rate | p50 latency (ms) |"
+    rule = "|---|---|---|---|---|---|"
+    if currency:
+        head += " Currency win |"
+        rule += "---|"
+    lines.append(head)
+    lines.append(rule)
     for adapter, s in summary["by_adapter"].items():
-        lines.append(
+        row = (
             f"| {adapter} | {_fmt(s['p'])} | {_fmt(s['r'])} | {_fmt(s['mrr'])} "
             f"| {_fmt(s['hit_rate'])} | {_fmt(s['latency_p50'])} |"
         )
+        if currency:
+            row += f" {_fmt(s.get('currency'))} |"
+        lines.append(row)
     lines.append("")
 
     if summary.get("by_type"):

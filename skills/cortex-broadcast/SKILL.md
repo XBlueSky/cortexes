@@ -246,22 +246,34 @@ For each selected page, in menu order:
 3. If the passages read so far do not cover this page's topic, find
    the ones that do through the Step 4 plan (opening it if needed):
    `raw-map --find "<a symbol or term from the page>" --find-only`,
-   then `raw-span` the hits. Identify candidate change types from those
+   then `raw-span` the hits.
+4. **Triage** the Raw's passages against the page and show the verdict with
+   one line of evidence (the page sentence that already says it, or the Raw
+   claim that is new):
+   - `restates` — the page already holds everything the Raw adds on this
+     topic; the Raw is one more occurrence, not new knowledge.
+   - `extends` — new detail, mechanism, case or rationale.
+   - `contradicts` — the Raw disagrees with a claim on the page.
+
+   The user can override with one word. **`restates` skips the edit loop:**
+   the only change is citing the Raw (see *Citing a restating Raw* below);
+   go straight to item 9 with that one change. `extends` and `contradicts`
+   continue here. Identify candidate change types from those
    Raw passages vs the page:
    - Prose rewrite of a section that overlaps topically
    - Wikilink insertion (add `[[raw-filename]]` or `[[new-page-from-raw]]`)
    - Contradiction flag (see Contradiction Handling below)
    - Summary / intro revision if the Raw substantially changes the page's
      framing
-4. Propose change #1. Be specific: show the exact before/after for the
+5. Propose change #1. Be specific: show the exact before/after for the
    affected section, not a prose description.
-5. Read the user's response:
+6. Read the user's response:
    - `yes` / `y` → apply to working copy
    - `no` / `n` → discard this proposal
    - Free-form text (e.g. "shorter", "use the Raw's terminology", "insert
      under the Fix section instead") → revise the proposal, re-show, re-ask
-6. Propose change #2. Iterate.
-7. Stop condition — whichever comes first:
+7. Propose change #2. Iterate.
+8. Stop condition — whichever comes first:
    - You (the LLM) have no further useful changes to propose; announce
      "No more proposals for this page." and await user confirmation.
      Valid user responses at this point: `y` / `yes` / `done` / `next` /
@@ -269,13 +281,13 @@ For each selected page, in menu order:
      as a new change request and restart proposals.
    - User types `done` / `next` / `skip` to end this page.
    - User types `abort` / `cancel` to end the entire session (see Abort).
-8. Apply the accumulated approved changes to the page file using the Edit
+9. Apply the accumulated approved changes to the page file using the Edit
    tool (never overwrite wholesale; use targeted Edits).
-9. Refresh embedding:
+10. Refresh embedding:
    ```bash
    cortex-vec upsert <relative-page-path>
    ```
-10. Commit this page's edit in the vault repo:
+11. Commit this page's edit in the vault repo:
     ```bash
     cd <vault>
     git add <relative-page-path>
@@ -283,6 +295,24 @@ For each selected page, in menu order:
     ```
     `<page-title>` = the `title:` from the page's frontmatter, or the H1
     heading if no frontmatter.
+
+### Citing a restating Raw
+
+Hindsight attaches a restated fact to the existing belief as evidence
+instead of rewriting it; do the same. Add the Raw to the page's frontmatter
+`sources:` list (create the list if absent), as a wikilink to the Raw file
+name without `.md`:
+
+```yaml
+sources:
+  - "[[143022_session_nginx]]"
+```
+
+Show the one-line diff, apply it on `y`, then refresh and commit as items
+10–11 with the message `broadcast: cite <raw-filename> in <page-title>`. The
+body is not touched. A page's `sources:` count is how often the same
+knowledge came up again — evidence that it is current and worth keeping
+prominent.
 
 ### Contradiction Handling
 
@@ -293,11 +323,19 @@ If the Raw contains a claim that directly contradicts a claim in the page:
    ```
    ⚠️ Contradicts [[<raw-filename>]]: <one-line statement of the conflict>
    ```
-3. This proposal enters the normal flow (Step 8.5):
+3. This proposal enters the normal flow (Step 8.6):
    - `yes` → accept flag
    - `no` → skip
    - Free-form (e.g., "the new info is correct, delete the old claim")
-     → rewrite the old claim with new info; no `⚠️` flag
+     → rewrite the claim with the new info, and keep the old one inline as
+     dated history instead of deleting it (Hindsight keeps earlier states
+     of a revised belief the same way):
+     ```
+     <new claim> (更正 <today>，見 [[<raw-filename>]]；原為：<old claim>)
+     ```
+     No `⚠️` flag. A reader then sees which statement is current and what
+     it replaced without digging through git history; drop the history
+     only if the user asks.
 4. Each accepted flag increments a counter for the log entry.
 
 (Note: `abort`/`cancel` during page conversation is distinct from `quit` at the menu stage — `quit` happens before any page commits, `abort` may leave prior committed pages intact.)
@@ -330,7 +368,7 @@ Determine the terminal segment to append based on outcome and result:
 
 | Case | New segment |
 |------|-------------|
-| Outcome `new`, ≥1 page committed | `\| broadcast: <today> → [[page1]], [[page2]]` |
+| Outcome `new`, ≥1 page committed | `\| broadcast: <today> → [[page1]], [[page2]]`; a page that only cited the Raw is written `cited [[page3]]` in the same list |
 | Outcome `new`, 0 pages (menu empty or all unchecked) | `\| broadcast: <today> → (no changes)` |
 | Outcome `new`, no candidates returned | `\| broadcast: <today> → (no candidates)` |
 | Outcome `pending-merge`, ≥1 page committed | **Append** ` \| merged: <today> → [[page1]], [[page2]]` after the existing `pending-merge: ... (score)` segment. Do NOT remove or modify the `pending-merge:` text. Final line: `<!-- distilled: YYYY-MM-DD → pending-merge: <path> (<score>) \| merged: <today> → [[page1]], [[page2]]` + closing `-->`. |
@@ -355,6 +393,7 @@ Where `$ENTRY` is:
 ## [YYYY-MM-DD HH:MM] broadcast | <raw-filename>
 - source_outcome: <new|pending-merge>
 - pages_touched: [[page1]], [[page2]]
+- pages_cited: [[page3]]
 - contradictions_flagged: N
 - repo: <repo or (none)>
 ```
@@ -365,6 +404,9 @@ Field rules:
   marker).
 - `pages_touched`: wikilink-formatted list of actually committed pages.
   If empty: write `pages_touched: (none)`.
+- `pages_cited`: pages triaged `restates` whose only change was the
+  `sources:` citation. They are also listed in `pages_touched`. Omit the
+  line if none.
 - `contradictions_flagged`: integer count of accepted `⚠️` flags. Omit
   the line if zero.
 
