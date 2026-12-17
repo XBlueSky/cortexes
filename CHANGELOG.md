@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-17
+
 ### Added
-- **`cortex-vec` reads time phrases in search queries.** A query that names a
+- **`cortex-vec` 0.14.0 reads time phrases in search queries.** A query that names a
   time ("2026 年 8 月 nginx", "上個月", "上週", "3 天前", "last week") is read as
   a date window: the phrase is removed from the text the streams match, and
   pages alive in the window rank first. It is a preference, not a filter.

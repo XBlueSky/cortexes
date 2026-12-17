@@ -159,7 +159,7 @@ and indexes are untouched — there is no data migration.
    uv tool upgrade cortex-vec    # or: pip install -U cortex-vec
    ```
 
-   `cortex-vec` 0.13.0 is the version this plugin release ships against. 0.8.0
+   `cortex-vec` 0.14.0 is the version this plugin release ships against. 0.8.0
    is what carried the Weekly removal into the CLI — `--type weekly` is gone
    from `search --help` and `Weekly/` is no longer classified as a content
    type — 0.9.0 adds the cosine backfill and the retrieval-filter fixes
@@ -168,7 +168,8 @@ and indexes are untouched — there is no data migration.
    adds the `raw-map --find` paging the 2.3.0 distill skill uses, 0.12.0
    adds the [`models`](#models) block 2.4.0 documents, and 0.13.0 adds the
    `http` embedding type and the `models.rerank` endpoint type 2.5.0
-   documents. Older CLIs keep working, but a scoped search on one still
+   documents, and 0.14.0 adds the time-phrase parsing and `--since` /
+   `--until` the 2.6.0 query skill uses. Older CLIs keep working, but a scoped search on one still
    leaks out-of-scope pages and a keyword-only hit still reports `0.00`.
 6. **Nothing else changes.** `~/.cortex/config.json`, the vector/BM25 indexes
    and caches, and the `CORTEX_*` environment variables all keep their names
