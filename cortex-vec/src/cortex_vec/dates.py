@@ -31,11 +31,18 @@ def page_date(fm, git_date=""):
     return max(found) if found else ""
 
 
-def git_dates(vault):
-    """{rel_path: last-commit 'YYYY-MM-DD'} for Notes/ and Projects/; {} on failure.
+def page_created(fm, git_first=""):
+    """Earliest of frontmatter `created`/`date` and the first commit; '' if none."""
+    found = [_as_date(fm.get(k)) for k in ("created", "date")] + [_as_date(git_first)]
+    found = [d for d in found if d]
+    return min(found) if found else ""
 
-    One `git log` pass, newest first, so the first sighting of a path is its
-    last commit.
+
+def git_date_spans(vault):
+    """{rel_path: (first, last) commit 'YYYY-MM-DD'}; {} on failure.
+
+    One `git log` pass, newest first: the first sighting of a path is its
+    last commit, the final sighting its first.
     """
     try:
         out = subprocess.run(
@@ -46,29 +53,35 @@ def git_dates(vault):
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
-    dates = {}
+    spans = {}
     current = ""
     for line in out.splitlines():
         if line.startswith(_MARK):
             current = line[len(_MARK):]
         elif line and current:
-            dates.setdefault(line, current)
-    return dates
+            spans[line] = (current, spans[line][1] if line in spans else current)
+    return spans
 
 
-def upsert_git_date(vault, rel_path):
-    """Date to index a page being upserted: today if it has uncommitted changes
-    (it is being written right now), else its last commit; '' on failure."""
+def upsert_git_span(vault, rel_path):
+    """(first, last) commit dates for a page being upserted, ('', '') on failure.
+
+    A page with uncommitted changes is being written right now, so its last
+    date is today (and so is its first, if it was never committed).
+    """
     try:
         dirty = subprocess.run(
             ["git", "-C", str(vault), "status", "--porcelain", "--", rel_path],
             capture_output=True, text=True, check=True, timeout=30,
         ).stdout.strip()
-        if dirty:
-            return datetime.date.today().isoformat()
-        return subprocess.run(
-            ["git", "-C", str(vault), "log", "-1", "--format=%cs", "--", rel_path],
-            capture_output=True, text=True, check=True, timeout=30,
-        ).stdout.strip()
+        # No check: `git log` fails in a repo with no commits yet.
+        commits = subprocess.run(
+            ["git", "-C", str(vault), "log", "--format=%cs", "--", rel_path],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.split()
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return "", ""
+    today = datetime.date.today().isoformat()
+    first = commits[-1] if commits else today
+    last = today if dirty or not commits else commits[0]
+    return first, last

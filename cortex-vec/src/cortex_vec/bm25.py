@@ -7,7 +7,7 @@ from rank_bm25 import BM25Okapi
 from .tokenize import tokenize
 
 # Display/metadata fields carried per doc (everything except the raw body).
-_META_FIELDS = ("id", "title", "summary", "tags", "repos", "type", "category", "date")
+_META_FIELDS = ("id", "title", "summary", "tags", "repos", "type", "category", "date", "created")
 
 
 def _doc_record(doc):
@@ -133,8 +133,14 @@ class BM25Index:
 
     def load_dates(self):
         """{id: 'YYYY-MM-DD' or ''} straight from the pickle (no BM25 rebuild)."""
+        return {doc_id: last for doc_id, (_, last) in self.load_spans().items()}
+
+    def load_spans(self):
+        """{id: (created, date)} straight from the pickle; '' where unknown."""
         with open(self._file, "rb") as f:
-            return {rec["id"]: rec.get("date") or "" for rec in pickle.load(f)}
+            return {rec["id"]: (rec.get("created") or rec.get("date") or "",
+                                rec.get("date") or "")
+                    for rec in pickle.load(f)}
 
     def search(self, query, n=5, where=None, synonym_weight=0.0):
         """Return up to n display dicts, best-first, filtered by `where`.

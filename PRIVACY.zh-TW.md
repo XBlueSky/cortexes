@@ -184,7 +184,7 @@ OpenAI 進行重新排序。`models.rerank.type` 設成 `endpoint` 時，同樣�
 | `<vault>/` | 你的筆記、專案，以及 `Raw/` session 記錄（Markdown + git） |
 | `~/.cortex/config.json` | Vault 路徑、作者姓名與 email、git 旗標 |
 | `~/.cortex/vectorstore/` | ChromaDB 向量索引 |
-| `~/.cortex/bm25/` | BM25 詞彙索引，含每頁的日期（取自 frontmatter 與 vault 本機的 git log） |
+| `~/.cortex/bm25/` | BM25 詞彙索引，含每頁的建立與最後更新日期（取自 frontmatter 與 vault 本機的 git log） |
 | `~/.cortex/summary-cache.json` | 產生過的頁面摘要，以 chat 模型與被摘要文字的雜湊為 key |
 | `${XDG_CACHE_HOME:-~/.cache}/cortex/distill-plans/` | 提煉流程的工作狀態 |
 | `~/.cortex/push-failures.log` | 只在啟用 `auto_push` 且 push 被拒時寫入：時間戳、repo 名稱、vault 路徑，以及遠端回傳的錯誤訊息 |

@@ -50,6 +50,10 @@ def _main():
     p_search.add_argument("--graph", action="store_true", help="Enable wikilink graph-boost")
     p_search.add_argument("--recency", action="store_true",
                           help="Enable recency stream (newer pages rank higher among the hits)")
+    p_search.add_argument("--since", help="Prefer pages alive on/after YYYY-MM-DD")
+    p_search.add_argument("--until", help="Prefer pages alive on/before YYYY-MM-DD")
+    p_search.add_argument("--no-time", action="store_true", dest="no_time",
+                          help="Do not parse time phrases (2026 年 8 月, 上週) in the query")
 
     p_eval = sub.add_parser("eval", help="Run retrieval eval / propose queries")
     p_eval.add_argument("action", choices=["run", "propose"], help="run scorecard or propose queries")

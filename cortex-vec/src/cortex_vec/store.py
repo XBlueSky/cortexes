@@ -39,7 +39,7 @@ from .config import (
     get_retrieval_config,
     get_vault_path,
 )
-from .dates import git_dates, page_date, upsert_git_date
+from .dates import git_date_spans, page_created, page_date, upsert_git_span
 from .errors import EXIT_SETUP, CliError, IndexMismatch, brief
 from .parser import classify_path, extract_summary, parse_document
 
@@ -494,7 +494,7 @@ def _build_bm25_from_vault(vault):
     safe and free to run when only the BM25 index is stale.
     """
     bm25_docs = []
-    commit_dates = git_dates(vault)
+    spans = git_date_spans(vault)
     for scan_dir in ("Notes", "Projects"):
         scan_path = vault / scan_dir
         if not scan_path.is_dir():
@@ -505,8 +505,8 @@ def _build_bm25_from_vault(vault):
                 continue
             text = md_file.read_text(encoding="utf-8", errors="replace")
             fm, body = parse_document(text)
-            bm25_docs.append(bm25_doc_from_fields(rel_path, fm, body,
-                                                  commit_dates.get(rel_path, "")))
+            first, last = spans.get(rel_path, ("", ""))
+            bm25_docs.append(bm25_doc_from_fields(rel_path, fm, body, last, first))
     bm25_index = BM25Index(BM25_DIR)
     bm25_index.build_from_docs(bm25_docs)
     bm25_index.save()
@@ -533,7 +533,7 @@ def cmd_rebuild(args):
     col = get_collection(client)
     scan_dirs = ["Notes", "Projects"]
     doc_count = 0
-    commit_dates = git_dates(vault)
+    spans = git_date_spans(vault)
     cache = _load_summary_cache()
 
     try:
@@ -553,7 +553,7 @@ def cmd_rebuild(args):
                 if not f"{title}\n\n{body}".strip():
                     continue
 
-                date = page_date(fm, commit_dates.get(rel_path, ""))
+                date = page_date(fm, spans.get(rel_path, ("", ""))[1])
                 doc_count += _index_page(col, cache, rel_path, md_file, fm, body, date)
     finally:
         _save_summary_cache(cache)
@@ -584,7 +584,7 @@ def cmd_upsert(args):
 
     text = full_path.read_text(encoding="utf-8", errors="replace")
     fm, body = parse_document(text)
-    git_date = upsert_git_date(vault, rel_path)
+    git_first, git_date = upsert_git_span(vault, rel_path)
 
     cache = _load_summary_cache()
     try:
@@ -598,7 +598,7 @@ def cmd_upsert(args):
     except FileNotFoundError:
         bm25_index.build_from_docs([])
     bm25_index.delete(legacy)
-    bm25_index.upsert(bm25_doc_from_fields(rel_path, fm, body, git_date))
+    bm25_index.upsert(bm25_doc_from_fields(rel_path, fm, body, git_date, git_first))
     bm25_index.save()
     _emit(args, [f"Upserted: {rel_path}"], {"upserted": rel_path})
 
@@ -721,7 +721,7 @@ def _build_where(repo=None, type=None, category=None):
     return None
 
 
-def bm25_doc_from_fields(rel_path, fm, body, git_date=""):
+def bm25_doc_from_fields(rel_path, fm, body, git_date="", git_first=""):
     """Build a BM25 doc record dict from a parsed note."""
     doc_type, category = classify_path(rel_path)
     repos_str = fm.get("repos", "")
@@ -738,6 +738,7 @@ def bm25_doc_from_fields(rel_path, fm, body, git_date=""):
         "type": doc_type,
         "category": category,
         "date": page_date(fm, git_date),
+        "created": page_created(fm, git_first),
     }
 
 
@@ -789,6 +790,22 @@ def vector_stream(query, n, where=None):
     return sorted(seen.values(), key=lambda x: -x["score"])
 
 
+def _cli_window(args):
+    """(start, end) from --since/--until (end exclusive: --until's next day)."""
+    import datetime
+    since, until = getattr(args, "since", None), getattr(args, "until", None)
+    if not since and not until:
+        return None
+    try:
+        start = datetime.date.fromisoformat(since) if since else datetime.date.min
+        end = (datetime.date.fromisoformat(until) + datetime.timedelta(days=1)
+               if until else datetime.date.max)
+    except ValueError:
+        raise CliError("--since/--until must be YYYY-MM-DD",
+                       "e.g. --since 2026-08-01 --until 2026-08-31")
+    return start, end
+
+
 def _describe_filters(args):
     active = [f"{k}={getattr(args, k)}" for k in ("repo", "type", "category")
               if getattr(args, k, None)]
@@ -820,6 +837,8 @@ def cmd_search(args):
         rerank=getattr(args, "rerank", False) or None,
         graph=getattr(args, "graph", False) or None,
         recency=getattr(args, "recency", False) or None,
+        window=_cli_window(args),
+        parse_time=not getattr(args, "no_time", False),
         notes=notes,
     )
     # stdout carries only hits (one JSON line each); anything an agent needs

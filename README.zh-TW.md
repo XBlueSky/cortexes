@@ -276,6 +276,14 @@ cortex-vec delete Notes/Nginx/old.md       # 刪除文件
 
 `upsert` 與 `delete` 吃的是相對於 vault 根目錄的路徑。vault 裡的絕對路徑也可以，會用相對路徑建索引，跟 `rebuild` 給這篇筆記的 id 相同。vault 外的路徑會報錯。
 
+### 查詢中的時間詞
+
+查詢裡指名時間的詞（「2026 年 8 月 nginx」、「上個月 nginx」、「上週」、「3 天前」、「last week」）會被讀成一個日期區間：這段詞會從各串流比對的文字中移除，每條串流改提供 20 頁而不是 n 頁，在區間內「存活」的頁面（在區間結束前建立、在區間開始當天或之後仍有更新）排在前面，彼此維持原本的順序。這是偏好而不是過濾，讀錯只會改變排序，不會讓結果變空；這類查詢會跳過 [recency 串流](#recency-串流)。「最近」、「recently」這類模糊的詞仍當成文字，`CVE-2026-42945` 這類 token 也不會被當成日期。stderr 會印出 `time window: <start>..<end>`。
+
+`--since YYYY-MM-DD` / `--until YYYY-MM-DD` 可以明確指定區間，`--no-time` 關閉解析。頁面的建立日期來自 BM25 索引；升級後跑一次 `cortex-vec rebuild --bm25-only`。
+
+> 在作者的 vault 上量測：六題指名月份的查詢 R@5 從 0.56 升到 0.83；其他 eval 查詢集沒有任何時間詞，排序也沒有變化。
+
 ### Hybrid 檢索（0.4.0+）
 
 `cortex-vec search` 現在預設走 BM25 + vector RRF hybrid，兼顧精確詞彙與語意相似度：

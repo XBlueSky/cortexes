@@ -106,12 +106,14 @@ def test_bm25_only_rebuild_records_git_date(monkeypatch, tmp_path):
     page.write_text("---\ntitle: A\ncreated: 2026-01-02\n---\nnginx\n", encoding="utf-8")
     monkeypatch.setattr(store, "get_vault_path", lambda: tmp_path)
     monkeypatch.setattr(store, "BM25_DIR", tmp_path / "bm25")
-    monkeypatch.setattr(store, "git_dates", lambda vault: {"Notes/X/a.md": "2026-04-05"})
+    monkeypatch.setattr(store, "git_date_spans",
+                        lambda vault: {"Notes/X/a.md": ("2026-03-01", "2026-04-05")})
 
     store.cmd_rebuild(SimpleNamespace(bm25_only=True))
 
     idx = store.BM25Index(tmp_path / "bm25")
     assert idx.load_dates() == {"Notes/X/a.md": "2026-04-05"}
+    assert idx.load_spans() == {"Notes/X/a.md": ("2026-01-02", "2026-04-05")}
     idx.load()
     assert idx.search("nginx", n=1)[0]["date"] == "2026-04-05"
 
@@ -123,7 +125,7 @@ def test_upsert_stamps_page_date(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "get_vault_path", lambda: tmp_path)
     monkeypatch.setattr(store, "BM25_DIR", tmp_path / "bm25")
     monkeypatch.setattr(config, "SUMMARY_CACHE", tmp_path / "summary-cache.json")
-    monkeypatch.setattr(store, "upsert_git_date", lambda vault, rel: "2026-12-16")
+    monkeypatch.setattr(store, "upsert_git_span", lambda vault, rel: ("2026-12-16", "2026-12-16"))
     monkeypatch.setattr(store, "_generate_summary", lambda t, tags, b: "S")
     col = _Col()
     col.get = lambda include=None: {"ids": []}

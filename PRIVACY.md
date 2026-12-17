@@ -209,7 +209,7 @@ Everything is on your own machine:
 | `<vault>/` | Your notes, projects, and `Raw/` session records (Markdown + git) |
 | `~/.cortex/config.json` | Vault path, author name and email, git flags |
 | `~/.cortex/vectorstore/` | ChromaDB vector index |
-| `~/.cortex/bm25/` | BM25 lexical index, including each page's dates (from its frontmatter and the vault's local git log) |
+| `~/.cortex/bm25/` | BM25 lexical index, including each page's created and last-touched dates (from its frontmatter and the vault's local git log) |
 | `~/.cortex/summary-cache.json` | Generated page summaries, keyed by a hash of the chat model and the summarised text |
 | `${XDG_CACHE_HOME:-~/.cache}/cortex/distill-plans/` | Distillation working state |
 | `~/.cortex/push-failures.log` | Written only when `auto_push` is on and a push is rejected: timestamp, repo name, vault path, and the remote's error message |

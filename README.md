@@ -314,6 +314,27 @@ cortex-vec delete Notes/Nginx/old.md       # delete a document
 inside the vault also works and is indexed under its relative path, the same
 id `rebuild` gives the note. A path outside the vault is an error.
 
+### Time phrases in queries
+
+A query that names a time ("2026 年 8 月 nginx", "上個月 nginx", "上週",
+"3 天前", "last week") is read as a date window: the phrase is removed from
+the text the streams match, each stream contributes 20 pages instead of n,
+and pages alive in the window (created before its end, last touched on or
+after its start) rank first, in their usual order. It is a preference rather
+than a filter, so a wrong reading reorders results and never empties them;
+the [recency stream](#recency-stream) is skipped for such queries. Vague
+words such as 最近 or "recently" stay text, and tokens such as
+`CVE-2026-42945` are never read as dates. stderr reports
+`time window: <start>..<end>`.
+
+`--since YYYY-MM-DD` / `--until YYYY-MM-DD` give the window explicitly, and
+`--no-time` turns the parsing off. Page creation dates come from the BM25
+index; after upgrading, run `cortex-vec rebuild --bm25-only` once.
+
+> Measured on the author's vault: R@5 0.56 → 0.83 on six month-named
+> queries; no query in the other eval sets contains a time phrase, and their
+> rankings did not change.
+
 ### Hybrid Retrieval (0.4.0+)
 
 `cortex-vec search` now defaults to BM25 + vector RRF hybrid, balancing exact

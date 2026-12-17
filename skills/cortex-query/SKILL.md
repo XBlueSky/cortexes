@@ -84,6 +84,11 @@ passes a filter naming any of them. Scoping therefore hides other repos'
 
 The user can override this by saying "search all" or "search across everything".
 
+**Time:** a time phrase in the query ("2026 年 8 月", "上週", "上個月")
+already ranks pages from that window first, and stderr shows
+`time window: …`. For a range the user describes differently, pass
+`--since YYYY-MM-DD --until YYYY-MM-DD`.
+
 **Additional filters:** Apply when the user specifies:
 - `--type note|project` — filter by content type
 - `--category Nginx|Linux|...` — filter by category
