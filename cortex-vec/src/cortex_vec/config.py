@@ -14,6 +14,7 @@ COLLECTION_NAME = "cortex"
 EMBEDDING_MODEL = "text-embedding-3-small"
 SUMMARY_MODEL = "gpt-5.4-mini"
 BM25_DIR = Path.home() / ".cortex" / "bm25"
+SUMMARY_CACHE = Path.home() / ".cortex" / "summary-cache.json"
 
 # The `models` block: one entry per role, each merged over these defaults.
 _MODELS_DEFAULTS = {
@@ -63,6 +64,13 @@ _RETRIEVAL_DEFAULTS = {
     "rerank": False,
     "rerank_model": None,       # unset = follow models.chat.model
     "rerank_window": 15,
+    # Recency + embedding context, both opt-in
+    "recency": False,
+    # Recency stream weight in RRF (reorders candidates only). A swap between two
+    # adjacent ranks only flips if this exceeds the weight gap of the streams that
+    # disagree, so it must stay above w_vec - w_bm25 (0.2) to settle anything.
+    "w_recency": 0.5,          # best of {0.3, 0.5, 0.8} on the 2026-12-16 eval
+    "embed_context": False,     # prefix type/repo/tags/month to the body vector's input
 }
 
 

@@ -1,4 +1,4 @@
-"""Pluggable retrieval adapters for eval: grep / vector / bm25 / hybrid.
+"""Pluggable retrieval adapters for eval: grep / vector / bm25 / hybrid(-recency).
 
 Each adapter exposes init(docs) / query(q, k) -> [(base_path, score)] / teardown().
 `docs` is a list of dicts with id/title/body/summary/tags/repos/type/category.
@@ -75,9 +75,18 @@ class HybridAdapter:
         pass
 
 
+class HybridRecencyAdapter(HybridAdapter):
+    """fusion.search with the recency stream forced on (A/B against `hybrid`)."""
+    name = "hybrid-recency"
+
+    def query(self, q, k):
+        return [(it["id"], it["score"]) for it in fusion.search(q, n=k, recency=True)]
+
+
 REGISTRY = {
     "grep": GrepAdapter,
     "bm25": BM25Adapter,
     "vector": VectorAdapter,
     "hybrid": HybridAdapter,
+    "hybrid-recency": HybridRecencyAdapter,
 }

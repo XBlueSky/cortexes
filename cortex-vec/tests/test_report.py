@@ -17,3 +17,12 @@ def test_scorecard_contains_adapter_table():
     assert "| hybrid |" in md
     assert "0.578" in md
     assert "single-note" in md
+
+
+def test_scorecard_currency_column_only_when_present():
+    row = {"n": 1, "p": 0.2, "r": 1.0, "mrr": 1.0, "hit_rate": 1.0, "latency_p50": 1.0}
+    md = report.render({"by_adapter": {"h": {**row, "currency": None}}}, meta={})
+    assert "Currency" not in md
+    md = report.render({"by_adapter": {"h": {**row, "currency": 0.75}}}, meta={})
+    assert "Currency win" in md
+    assert "0.750 |" in md

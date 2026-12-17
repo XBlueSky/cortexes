@@ -112,6 +112,34 @@ def _graph_ranked(ranked, weights, rc, n, where=None):
         return [], {}
 
 
+def _page_dates(notes=None):
+    """{doc_id: 'YYYY-MM-DD'} from the BM25 records; {} (recency off) on failure."""
+    from . import bm25
+    try:
+        return bm25.BM25Index(BM25_DIR).load_dates()
+    except Exception as e:
+        _note(notes, f"recency stream skipped ({type(e).__name__}: {e})")
+        return {}
+
+
+def _recency_ranked(candidates, dates):
+    """Rank `candidates` (the fused top n), newest first.
+
+    Only the head the other streams already put in the top n is ranked, so
+    recency reorders the results without changing which pages make the cut:
+    the eval showed that ranking the whole candidate pool pulled recent tail
+    pages over relevant older ones. Undated pages are left out rather than
+    guessed. Rank-based like the graph stream, because RRF scores at k=60 are
+    too flat for a multiplicative boost.
+    """
+    dated = sorted(
+        (doc_id for doc_id in candidates if dates.get(doc_id)),
+        key=lambda doc_id: (dates[doc_id], doc_id),
+        reverse=True,
+    )
+    return [(doc_id, rank) for rank, doc_id in enumerate(dated)]
+
+
 def _diversify(fused, display, max_per_repo):
     """Cap results per repo: keep best-`max_per_repo` per repo first, then append
     the rest in original order (nothing dropped, only reordered). 0 = no-op.
@@ -135,7 +163,7 @@ def _diversify(fused, display, max_per_repo):
 
 
 def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, rerank=None,
-           notes=None):
+           notes=None, recency=None):
     """Hybrid search entry point. Returns up to n display dicts (best-first).
 
     Gracefully degrades: if a stream errors or is disabled, the other carries
@@ -143,7 +171,8 @@ def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, r
     `notes` to receive one message per enabled stream that degraded.
     """
     rc = get_retrieval_config()
-    weights = {"vector": rc["w_vec"], "bm25": rc["w_bm25"], "graph": rc["w_graph"]}
+    weights = {"vector": rc["w_vec"], "bm25": rc["w_bm25"], "graph": rc["w_graph"],
+               "recency": rc["w_recency"]}
 
     streams = {}
     if use_vector:
@@ -181,6 +210,18 @@ def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, r
                     if key not in d or not d.get(key):
                         d[key] = val
 
+    use_recency = rc["recency"] if recency is None else recency
+    if use_recency and ranked:
+        dates = _page_dates(notes)
+        head = [doc_id for doc_id, _ in rrf_fuse(ranked, weights, k=rc["rrf_k"])[:n]]
+        r_ranked = _recency_ranked(head, dates)
+        if r_ranked:
+            ranked["recency"] = r_ranked
+            for doc_id, _ in r_ranked:
+                d = display.setdefault(doc_id, {})
+                if not d.get("date"):
+                    d["date"] = dates[doc_id]
+
     fused = rrf_fuse(ranked, weights, k=rc["rrf_k"])
     fused = _diversify(fused, display, rc["max_per_repo"])
 
@@ -212,6 +253,7 @@ def search(query, n=5, where=None, use_bm25=True, use_vector=True, graph=None, r
         from . import rerank as rerank_mod
         out = rerank_mod.rerank(query, out,
                                 model=rc["rerank_model"] or providers.chat_model(),
-                                window=rc["rerank_window"], notes=notes)
+                                window=rc["rerank_window"], notes=notes,
+                                with_dates=bool(use_recency))
 
     return out[:n]

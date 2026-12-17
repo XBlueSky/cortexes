@@ -381,12 +381,23 @@ cortex-vec eval run \
   --out docs/benchmarks/$(date +%Y-%m-%d)-cortex-vault-v1.md
 ```
 
-Supported adapters: `grep` / `vector` / `bm25` / `hybrid`.
+Supported adapters: `grep` / `vector` / `bm25` / `hybrid`, and
+`hybrid-recency` (hybrid with the [recency stream](#recency-stream) forced on).
 Metrics: P@5 / R@5 / MRR / hit.
+
+A query may also list `stale` pages, older pages its gold page supersedes:
+
+```json
+{"id": "c-001", "query": "nginx reload leaves a stale socket", "type": "currency", "gold": ["Projects/nginx/reload socket fix.md"], "stale": ["Projects/nginx/reload socket workaround.md"]}
+```
+
+For such queries the scorecard adds **Currency win**: the share where the
+best gold page outranks every stale one in the top k (a stale page outside
+the top k counts as beaten, a gold page outside it as a loss).
 
 ### Advanced Retrieval (off by default)
 
-The four enhancements below are all disabled by default and require explicit
+The enhancements below are all disabled by default and require explicit
 configuration to enable. **Always measure the P@5 / R@5 / MRR lift with
 `cortex-vec eval run`** before and after enabling any of them, before
 deciding what's worth defaulting to on and what should be reverted.
@@ -439,6 +450,49 @@ Controlled by config `retrieval.max_per_repo` (`0` = unlimited), caps how
 many results from the same repo can appear in the top-k, preventing one
 large repo from drowning out results from other sources.
 
+#### Recency stream
+
+Enabled via `cortex-vec search --recency` (or config `retrieval.recency:
+true`). Every page carries a date: the latest of its frontmatter `updated`,
+`created` and `date` and its last git commit (broadcast edits pages without
+bumping `updated`, so the commit is the only trace of those edits). `upsert`
+of a page with uncommitted changes uses today. The top n results of the other
+streams are ranked newest first and fused as one more RRF stream with weight
+`retrieval.w_recency` (default `0.5`).
+
+The stream only reorders the top n: which pages make the cut never changes,
+so a recent but weakly matching page cannot push a relevant older one out.
+Because RRF works on ranks, it settles cases where the other streams
+disagree, and cannot overturn vector and BM25 agreeing on the older page.
+Keep `w_recency` above `w_vec - w_bm25` (0.2) or it settles nothing. `score`
+stays the vector cosine, so the distill and broadcast thresholds are
+unaffected. With rerank on as well, the `llm` rerank type sees each
+candidate's date and is told to prefer the newer of two pages that cover the
+same topic and disagree; the `endpoint` type scores the text alone.
+
+Dates live in the BM25 index: run `cortex-vec rebuild --bm25-only` once after
+upgrading to fill them in (free, no embedding calls). Search output carries a
+`date` field per hit.
+
+> Measured on the author's vault: currency win 0.375 → 0.625 on 8
+> hand-labelled superseded-page queries and no change on the general set,
+> but a query naming a past month lost its answer from rank 1 to 3, and with
+> rerank on the gain disappeared into the reranker's noise. That is why it
+> stays off by default.
+
+#### Embedding context
+
+Config `retrieval.embed_context: true`. The body vector is embedded from the
+title, a context line (`[project | repo: nginx | tags: … | 2026-11]`) and
+then the body, so a query that names the repo, category or month lands
+nearer the page. The stored text is still title + body, so what search
+displays does not change. It applies to pages indexed after you turn it on;
+run `cortex-vec rebuild` for the rest.
+
+> Measured on the author's vault: no change on the general set, and worse on
+> synonym queries (R@5 0.40 → 0.10) and month-named queries (MRR 0.71 →
+> 0.60). Off by default; kept for vaults where it may measure differently.
+
 #### Full `retrieval` config example
 
 The advanced keys under `retrieval` in `~/.cortex/config.json` and their
@@ -454,7 +508,10 @@ defaults:
     "graph_top_k": 5,
     "rerank": false,
     "rerank_window": 15,
-    "max_per_repo": 0
+    "max_per_repo": 0,
+    "recency": false,
+    "w_recency": 0.5,
+    "embed_context": false
   }
 }
 ```

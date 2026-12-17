@@ -24,8 +24,7 @@ def test_rerank_invoked_when_enabled(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.setattr(store, "vector_stream", lambda q, n, where=None: _vec())
     monkeypatch.setattr(bm25, "BM25Index", _NoBM25)
-    monkeypatch.setattr(rerank, "rerank",
-                        lambda query, results, model, window, notes=None: list(reversed(results)))
+    monkeypatch.setattr(rerank, "rerank", lambda query, results, model, window, **kw: list(reversed(results)))
     out = fusion.search("q", n=2, rerank=True)
     assert [o["id"] for o in out] == ["b", "a"]
 
@@ -55,7 +54,7 @@ def test_rerank_model_follows_chat_unless_retrieval_pins_one(monkeypatch, cfg, e
     monkeypatch.setattr(bm25, "BM25Index", _NoBM25)
     seen = {}
     monkeypatch.setattr(rerank, "rerank",
-                        lambda query, results, model, window, notes=None: seen.update(model=model) or results)
+                        lambda query, results, model, window, **kw: seen.update(model=model) or results)
     fusion.search("q", n=2, rerank=True)
     assert seen["model"] == expected
 

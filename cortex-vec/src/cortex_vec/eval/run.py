@@ -34,7 +34,7 @@ def run_adapter(adapter, queries, k):
         t0 = time.perf_counter()
         ranked = [doc_id for doc_id, _ in adapter.query(q["query"], k)]
         latency_ms = (time.perf_counter() - t0) * 1000.0
-        sc = score.score_query(ranked, set(q["gold"]), k)
+        sc = score.score_query(ranked, set(q["gold"]), k, stale=q.get("stale"))
         rows.append({
             "query_id": q["id"],
             "adapter": adapter.name,

@@ -179,17 +179,22 @@ Three features use it:
 
 **Embeddings** (`text-embedding-3-small`) — when you run `cortex-vec
 rebuild` or `upsert`, or perform a vector search, the text of the vault
-pages being indexed, or your search query, is sent to OpenAI.
+pages being indexed, or your search query, is sent to OpenAI. With
+`retrieval.embed_context` on, each page's type, repo, tags and month are
+sent along with its text.
 
 **Summaries** — when a page has no summary, the page title, its tags, and
 **the first 3000 characters of its body** are sent to OpenAI to generate a
-one-line summary.
+one-line summary. Summaries are cached in `~/.cortex/summary-cache.json`,
+so a page whose title, tags and text did not change is not sent again.
 
 **Reranking** — off by default. When enabled (`--rerank`, or
 `retrieval.rerank` in config), your search query plus the titles and
 summaries of roughly the top 15 results are sent to OpenAI for reordering.
 With `models.rerank.type` set to `endpoint`, the same query, titles and
-summaries go to the rerank endpoint you configured instead.
+summaries go to the rerank endpoint you configured instead. With
+`retrieval.recency` also on, the default `llm` type receives each result's
+date as well.
 
 Note that `Raw/` session records are **not** indexed by default — the vector
 and BM25 indexes cover `Notes/` and `Projects/`. Raw content reaches OpenAI
@@ -204,7 +209,8 @@ Everything is on your own machine:
 | `<vault>/` | Your notes, projects, and `Raw/` session records (Markdown + git) |
 | `~/.cortex/config.json` | Vault path, author name and email, git flags |
 | `~/.cortex/vectorstore/` | ChromaDB vector index |
-| `~/.cortex/bm25/` | BM25 lexical index |
+| `~/.cortex/bm25/` | BM25 lexical index, including each page's dates (from its frontmatter and the vault's local git log) |
+| `~/.cortex/summary-cache.json` | Generated page summaries, keyed by a hash of the chat model and the summarised text |
 | `${XDG_CACHE_HOME:-~/.cache}/cortex/distill-plans/` | Distillation working state |
 | `~/.cortex/push-failures.log` | Written only when `auto_push` is on and a push is rejected: timestamp, repo name, vault path, and the remote's error message |
 | `$CLAUDE_PLUGIN_ROOT/.deck/<session_id>.json` | The SessionStart menu as data for the band: repo name, vault path, the unpushed-commit line if any, and each pending baton's topic, summary and origin path. Removed when the session ends; leftovers older than a day are swept at the next session start |

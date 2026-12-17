@@ -336,12 +336,20 @@ cortex-vec eval run \
   --out docs/benchmarks/$(date +%Y-%m-%d)-cortex-vault-v1.md
 ```
 
-支援的 adapter：`grep` / `vector` / `bm25` / `hybrid`。
+支援的 adapter：`grep` / `vector` / `bm25` / `hybrid`，以及 `hybrid-recency`（強制開啟 [recency 串流](#recency-串流) 的 hybrid）。
 評測指標：P@5 / R@5 / MRR / hit。
+
+查詢也可以列出 `stale` 頁面，也就是被 gold 頁面取代的舊頁面：
+
+```json
+{"id": "c-001", "query": "nginx reload 留下殘留 socket", "type": "currency", "gold": ["Projects/nginx/reload socket 修正.md"], "stale": ["Projects/nginx/reload socket 暫時解法.md"]}
+```
+
+這類查詢的評分表會多一欄 **Currency win**：在前 k 筆中，最佳 gold 頁面排在所有 stale 頁面之前的比例（stale 頁面不在前 k 筆算贏，gold 頁面不在前 k 筆算輸）。
 
 ### 進階檢索（預設關閉）
 
-以下四項增強功能預設全部關閉，需明確設定才會啟用。**開啟前後請務必用 `cortex-vec eval run` 量測 P@5 / R@5 / MRR 的 lift**，再決定哪些值得設為預設開啟、哪些應該回退。
+以下增強功能預設全部關閉，需明確設定才會啟用。**開啟前後請務必用 `cortex-vec eval run` 量測 P@5 / R@5 / MRR 的 lift**，再決定哪些值得設為預設開啟、哪些應該回退。
 
 #### Synonym 展開
 
@@ -367,6 +375,22 @@ cortex-vec eval run \
 
 由 config `retrieval.max_per_repo`（`0` = 不限）控制，限制同一 repo 在前 k 結果中最多出現幾筆，避免某個大型 repo 淹沒其他來源的結果。
 
+#### Recency 串流
+
+透過 `cortex-vec search --recency`（或 config `retrieval.recency: true`）啟用。每個頁面都帶一個日期：frontmatter 的 `updated`、`created`、`date` 與最後一次 git commit 中最新的那個（broadcast 修改頁面時不會更新 `updated`，commit 是這些修改唯一的痕跡）。`upsert` 一個有未提交修改的頁面時用今天的日期。其他串流的前 n 筆結果依日期由新到舊排序，當成另一條 RRF 串流融合，權重為 `retrieval.w_recency`（預設 `0.5`）。
+
+這條串流只重排前 n 筆：哪些頁面入選不會改變，所以一個較新但匹配度低的頁面擠不掉相關的舊頁面。RRF 看的是名次，所以它只在其他串流意見分歧時起作用，無法推翻 vector 與 BM25 一致偏好的舊頁面。`w_recency` 要大於 `w_vec - w_bm25`（0.2），否則不會改變任何排序。`score` 仍是向量 cosine，distill 與 broadcast 的門檻不受影響。同時開啟 rerank 時，`llm` 類型的 rerank 會看到每個候選的日期，並被告知兩個講同一主題且內容衝突的頁面優先選較新的；`endpoint` 類型只依文字打分。
+
+日期存在 BM25 索引裡：升級後跑一次 `cortex-vec rebuild --bm25-only` 補上日期（免費，不呼叫 embedding）。搜尋結果每筆都帶 `date` 欄位。
+
+> 在作者的 vault 上量測：8 題人工標註的「頁面已被取代」查詢，currency win 從 0.375 升到 0.625，一般查詢集沒有變化；但一題指名過去某個月份的查詢，答案從第 1 名掉到第 3 名，而同時開 rerank 時，提升被 reranker 的雜訊吃掉。所以預設關閉。
+
+#### Embedding context
+
+config `retrieval.embed_context: true`。body 向量改用「標題、一行脈絡（`[project | repo: nginx | tags: … | 2026-11]`）、內文」來產生，讓指名 repo、分類或月份的查詢更接近該頁面。儲存的文字仍是標題 + 內文，所以搜尋顯示的內容不變。只影響開啟後才索引的頁面；其餘頁面要跑 `cortex-vec rebuild`。
+
+> 在作者的 vault 上量測：一般查詢集沒有變化，同義詞查詢變差（R@5 0.40 → 0.10），指名月份的查詢也變差（MRR 0.71 → 0.60）。預設關閉，保留給量測結果可能不同的 vault。
+
 #### 完整 `retrieval` 設定範例
 
 以下為 `~/.cortex/config.json` 中 `retrieval` 區塊的進階鍵與其預設值：
@@ -381,7 +405,10 @@ cortex-vec eval run \
     "graph_top_k": 5,
     "rerank": false,
     "rerank_window": 15,
-    "max_per_repo": 0
+    "max_per_repo": 0,
+    "recency": false,
+    "w_recency": 0.5,
+    "embed_context": false
   }
 }
 ```

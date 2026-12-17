@@ -11,6 +11,7 @@ try:
 except ModuleNotFoundError:
     pass
 
+import hashlib
 import json
 import os
 import tempfile
@@ -35,8 +36,10 @@ from .config import (
     CORTEX_CONFIG,
     EMBEDDING_MODEL,
     VECTORSTORE_DIR,
+    get_retrieval_config,
     get_vault_path,
 )
+from .dates import git_dates, page_date, upsert_git_date
 from .errors import EXIT_SETUP, CliError, IndexMismatch, brief
 from .parser import classify_path, extract_summary, parse_document
 
@@ -88,6 +91,110 @@ def _generate_summary(title, tags, body):
                   "indexing title + tags instead (further failures not shown)",
                   file=sys.stderr)
         return f"{title}. Tags: {tags}"
+
+
+def _load_summary_cache():
+    try:
+        return json.loads(config.SUMMARY_CACHE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_summary_cache(cache):
+    path = config.SUMMARY_CACHE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _cached_summary(cache, title, tags, body):
+    """Summary from `cache` when the model and summarised input are unchanged.
+
+    Keyed on the `models.chat` type and model and on exactly what
+    `_generate_summary` sends, so a rebuild reuses every
+    summary whose page did not change instead of paying for (and re-rolling)
+    it. The title+tags fallback is not cached: the next run should retry.
+    """
+    chat = providers.describe("chat")
+    key = hashlib.sha256(
+        json.dumps([chat["type"], chat["model"], title, str(tags), body[:3000]],
+                   ensure_ascii=False).encode()
+    ).hexdigest()
+    if key in cache:
+        return cache[key]
+    summary = _generate_summary(title, tags, body)
+    if summary != f"{title}. Tags: {tags}":
+        cache[key] = summary
+    return summary
+
+
+def _embed_text(title, body, doc_type, category, repos, tags, date):
+    """Body-vector input with page context up front (stored text stays title+body).
+
+    Mirrors Hindsight's augment_texts_with_dates: metadata the query may name
+    (repo, category, month) reaches the embedding without polluting the
+    document text that search displays.
+    """
+    if isinstance(tags, (list, tuple)):
+        tags = ", ".join(str(t) for t in tags)
+    fields = [doc_type or "page"]
+    repo_list = ", ".join(r for r in repos if r)
+    if repo_list:
+        fields.append(f"repo: {repo_list}")
+    if category and category not in repos:
+        fields.append(category)
+    if tags:
+        fields.append(f"tags: {tags}")
+    if date:
+        fields.append(date[:7])
+    return f"{title}\n[{' | '.join(fields)}]\n\n{body}".strip()
+
+
+def _index_page(col, cache, rel_path, source_path, fm, body, date):
+    """Write one page's body + summary vectors (one pair per repo); return count."""
+    doc_type, category = classify_path(rel_path)
+    title = fm.get("title", source_path.stem)
+    status = fm.get("status", "")
+    tags = fm.get("tags", "")
+    repos_str = fm.get("repos", "")
+
+    repos = _resolve_repos(doc_type, category, repos_str)
+    embed_content = f"{title}\n\n{body}".strip()
+    embedding = None
+    if get_retrieval_config()["embed_context"]:
+        text = _embed_text(title, body, doc_type, category, repos, tags, date)
+        embedding = providers.embedding_function()([text])[0]
+
+    summary_text = _cached_summary(cache, title, tags, body)
+
+    count = 0
+    for repo in repos:
+        doc_id = (
+            rel_path
+            if not repo or len(repos) == 1
+            else f"{rel_path}::{repo}"
+        )
+        metadata = _build_metadata(
+            doc_type, category, title, tags, repos_str, status,
+            str(source_path), repo, date,
+        )
+
+        # Full body vector
+        body_kwargs = {"ids": [doc_id], "documents": [embed_content], "metadatas": [metadata]}
+        if embedding is not None:
+            body_kwargs["embeddings"] = [embedding]
+        col.upsert(**body_kwargs)
+        count += 1
+
+        # Summary vector
+        col.upsert(
+            ids=[f"{doc_id}::summary"],
+            documents=[summary_text],
+            metadatas=[{**metadata, "entry_type": "summary"}],
+        )
+        count += 1
+    return count
 
 
 def get_client():
@@ -244,7 +351,8 @@ def _resolve_repos(doc_type, category, repos_str):
     return repos if repos else [""]
 
 
-def _build_metadata(doc_type, category, title, tags, repos_str, status, source_path, repo):
+def _build_metadata(doc_type, category, title, tags, repos_str, status, source_path, repo,
+                    date=""):
     """Build metadata dict for a single ChromaDB entry."""
     metadata = {
         "type": doc_type,
@@ -255,6 +363,8 @@ def _build_metadata(doc_type, category, title, tags, repos_str, status, source_p
     }
     if repo:
         metadata["repo"] = repo
+    if date:
+        metadata["date"] = date
     if repos_str:
         metadata["repos"] = repos_str
     if status:
@@ -384,6 +494,7 @@ def _build_bm25_from_vault(vault):
     safe and free to run when only the BM25 index is stale.
     """
     bm25_docs = []
+    commit_dates = git_dates(vault)
     for scan_dir in ("Notes", "Projects"):
         scan_path = vault / scan_dir
         if not scan_path.is_dir():
@@ -394,7 +505,8 @@ def _build_bm25_from_vault(vault):
                 continue
             text = md_file.read_text(encoding="utf-8", errors="replace")
             fm, body = parse_document(text)
-            bm25_docs.append(bm25_doc_from_fields(rel_path, fm, body))
+            bm25_docs.append(bm25_doc_from_fields(rel_path, fm, body,
+                                                  commit_dates.get(rel_path, "")))
     bm25_index = BM25Index(BM25_DIR)
     bm25_index.build_from_docs(bm25_docs)
     bm25_index.save()
@@ -421,62 +533,30 @@ def cmd_rebuild(args):
     col = get_collection(client)
     scan_dirs = ["Notes", "Projects"]
     doc_count = 0
+    commit_dates = git_dates(vault)
+    cache = _load_summary_cache()
 
-    for scan_dir in scan_dirs:
-        scan_path = vault / scan_dir
-        if not scan_path.is_dir():
-            continue
-
-        for md_file in scan_path.rglob("*.md"):
-            rel_path = str(md_file.relative_to(vault))
-            if "_archive" in rel_path:
+    try:
+        for scan_dir in scan_dirs:
+            scan_path = vault / scan_dir
+            if not scan_path.is_dir():
                 continue
 
-            text = md_file.read_text(encoding="utf-8", errors="replace")
-            fm, body = parse_document(text)
+            for md_file in scan_path.rglob("*.md"):
+                rel_path = str(md_file.relative_to(vault))
+                if "_archive" in rel_path:
+                    continue
 
-            doc_type, category = classify_path(rel_path)
-            title = fm.get("title", md_file.stem)
-            status = fm.get("status", "")
-            tags = fm.get("tags", "")
-            repos_str = fm.get("repos", "")
+                text = md_file.read_text(encoding="utf-8", errors="replace")
+                fm, body = parse_document(text)
+                title = fm.get("title", md_file.stem)
+                if not f"{title}\n\n{body}".strip():
+                    continue
 
-            repos = _resolve_repos(doc_type, category, repos_str)
-            embed_content = f"{title}\n\n{body}".strip()
-            if not embed_content:
-                continue
-
-            # Generate bilingual summary
-            summary_text = _generate_summary(title, tags, body)
-
-            for repo in repos:
-                doc_id = (
-                    rel_path
-                    if not repo or len(repos) == 1
-                    else f"{rel_path}::{repo}"
-                )
-                metadata = _build_metadata(
-                    doc_type, category, title, tags, repos_str, status,
-                    str(md_file), repo,
-                )
-
-                # Full body vector
-                col.upsert(
-                    ids=[doc_id],
-                    documents=[embed_content],
-                    metadatas=[metadata],
-                )
-                doc_count += 1
-
-                # Summary vector
-                summary_id = f"{doc_id}::summary"
-                summary_metadata = {**metadata, "entry_type": "summary"}
-                col.upsert(
-                    ids=[summary_id],
-                    documents=[summary_text],
-                    metadatas=[summary_metadata],
-                )
-                doc_count += 1
+                date = page_date(fm, commit_dates.get(rel_path, ""))
+                doc_count += _index_page(col, cache, rel_path, md_file, fm, body, date)
+    finally:
+        _save_summary_cache(cache)
 
     bm25_count = _build_bm25_from_vault(vault)
     _emit(args, [f"BM25: {bm25_count} notes indexed",
@@ -504,45 +584,13 @@ def cmd_upsert(args):
 
     text = full_path.read_text(encoding="utf-8", errors="replace")
     fm, body = parse_document(text)
+    git_date = upsert_git_date(vault, rel_path)
 
-    doc_type, category = classify_path(rel_path)
-    title = fm.get("title", full_path.stem)
-    status = fm.get("status", "")
-    tags = fm.get("tags", "")
-    repos_str = fm.get("repos", "")
-
-    repos = _resolve_repos(doc_type, category, repos_str)
-    embed_content = f"{title}\n\n{body}".strip()
-
-    # Generate bilingual summary
-    summary_text = _generate_summary(title, tags, body)
-
-    for repo in repos:
-        doc_id = (
-            rel_path
-            if not repo or len(repos) == 1
-            else f"{rel_path}::{repo}"
-        )
-        metadata = _build_metadata(
-            doc_type, category, title, tags, repos_str, status,
-            str(full_path), repo,
-        )
-
-        # Full body vector
-        col.upsert(
-            ids=[doc_id],
-            documents=[embed_content],
-            metadatas=[metadata],
-        )
-
-        # Summary vector
-        summary_id = f"{doc_id}::summary"
-        summary_metadata = {**metadata, "entry_type": "summary"}
-        col.upsert(
-            ids=[summary_id],
-            documents=[summary_text],
-            metadatas=[summary_metadata],
-        )
+    cache = _load_summary_cache()
+    try:
+        _index_page(col, cache, rel_path, full_path, fm, body, page_date(fm, git_date))
+    finally:
+        _save_summary_cache(cache)
 
     bm25_index = BM25Index(BM25_DIR)
     try:
@@ -550,7 +598,7 @@ def cmd_upsert(args):
     except FileNotFoundError:
         bm25_index.build_from_docs([])
     bm25_index.delete(legacy)
-    bm25_index.upsert(bm25_doc_from_fields(rel_path, fm, body))
+    bm25_index.upsert(bm25_doc_from_fields(rel_path, fm, body, git_date))
     bm25_index.save()
     _emit(args, [f"Upserted: {rel_path}"], {"upserted": rel_path})
 
@@ -673,7 +721,7 @@ def _build_where(repo=None, type=None, category=None):
     return None
 
 
-def bm25_doc_from_fields(rel_path, fm, body):
+def bm25_doc_from_fields(rel_path, fm, body, git_date=""):
     """Build a BM25 doc record dict from a parsed note."""
     doc_type, category = classify_path(rel_path)
     repos_str = fm.get("repos", "")
@@ -689,6 +737,7 @@ def bm25_doc_from_fields(rel_path, fm, body):
         "repos": repos,
         "type": doc_type,
         "category": category,
+        "date": page_date(fm, git_date),
     }
 
 
@@ -735,6 +784,7 @@ def vector_stream(query, n, where=None):
                 "category": meta.get("category", ""),
                 "tags": meta.get("tags", ""),
                 "summary": extract_summary(doc),
+                "date": meta.get("date", ""),
             }
     return sorted(seen.values(), key=lambda x: -x["score"])
 
@@ -769,6 +819,7 @@ def cmd_search(args):
         use_vector=not getattr(args, "no_vector", False),
         rerank=getattr(args, "rerank", False) or None,
         graph=getattr(args, "graph", False) or None,
+        recency=getattr(args, "recency", False) or None,
         notes=notes,
     )
     # stdout carries only hits (one JSON line each); anything an agent needs
